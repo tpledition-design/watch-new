@@ -1,7 +1,7 @@
 /**
- * Watch New — local full-stack server.
- * No external services: data lives in data/db.json, images in data/uploads.
- * Run: node server.mjs   (or double-click start.bat)
+ * Watch New — full-stack server.
+ * When DATABASE_URL is set, data and uploaded images live in shared Postgres.
+ * Otherwise data lives in data/db.json for local/offline use.
  */
 import http from "node:http";
 import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, createReadStream, unlinkSync } from "node:fs";
@@ -17,12 +17,76 @@ const DB_FILE = path.join(DATA, "db.json");
 const UPLOADS = path.join(DATA, "uploads");
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || "127.0.0.1";
+const DATA_TABLE = "watchnew_app_data";
+const BLOB_TABLE = "watchnew_blobs";
 
-if (!existsSync(DB_FILE)) {
-  console.error("Database missing. Run: node seed.mjs <backup-directory>");
-  process.exit(1);
+const ARRAY_COLLECTIONS = [
+  "movies", "series", "seasons", "episodes", "genres", "categories",
+  "images", "users", "sessions", "watchHistory", "favorites", "watchlist",
+  "emailTokens", "resetTokens",
+];
+const META_KEYS = ["seededAt", "source"];
+
+let driver = null;
+const tursoUrl = process.env.TURSO_DATABASE_URL ||
+  (String(process.env.DATABASE_URL || "").startsWith("libsql://") ? process.env.DATABASE_URL : null);
+
+if (tursoUrl) {
+  const { createClient } = await import("@libsql/client");
+  driver = {
+    kind: "libsql",
+    client: createClient({ url: tursoUrl, authToken: process.env.TURSO_AUTH_TOKEN || undefined }),
+  };
+} else if (process.env.DATABASE_URL) {
+  const { default: pg } = await import("pg");
+  const pool = new pg.Pool({
+    connectionString: process.env.DATABASE_URL,
+    ssl: process.env.DATABASE_SSL === "false" ? false : { rejectUnauthorized: false },
+    max: 5,
+  });
+  pool.on("error", (error) => console.error("Postgres pool error:", error.message));
+  driver = { kind: "postgres", pool };
 }
-mkdirSync(UPLOADS, { recursive: true });
+
+const normalizeSql = (sql) =>
+  driver?.kind === "libsql" ? String(sql).replace(/\$\d+/g, "?") : sql;
+
+const normalizeArgs = (args = []) => {
+  if (driver?.kind !== "libsql") return args;
+  return args.map((value) => {
+    if (value === null || typeof value === "number" || typeof value === "bigint") return value;
+    if (Buffer.isBuffer(value)) return new Uint8Array(value);
+    if (value instanceof Uint8Array) return value;
+    if (typeof value === "object") return JSON.stringify(value);
+    return String(value);
+  });
+};
+
+const query = async (sql, params = []) => {
+  if (!driver) throw new Error("No database driver configured.");
+  if (driver.kind === "postgres") return driver.pool.query(sql, params);
+  const result = await driver.client.execute({ sql: normalizeSql(sql), args: normalizeArgs(params) });
+  return { rows: result.rows, rowCount: result.rows.length };
+};
+
+const withTransaction = async (fn) => {
+  if (!driver) return fn(query);
+  if (driver.kind === "postgres") {
+    const client = await driver.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await fn((sql, params = []) => client.query(sql, params));
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      try { await client.query("ROLLBACK"); } catch { /* keep original error */ }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  return fn(query);
+};
 
 const nodeRequire = createRequire(import.meta.url);
 const bcryptPaths = [
@@ -38,13 +102,117 @@ if (!bcrypt) {
   process.exit(1);
 }
 
-let db = JSON.parse(readFileSync(DB_FILE, "utf8"));
+const emptyDb = () => ({
+  movies: [], series: [], seasons: [], episodes: [], genres: [], categories: [],
+  images: [], users: [], sessions: [], watchHistory: [], favorites: [], watchlist: [],
+  emailTokens: [], resetTokens: [], settings: {}, seededAt: null, source: null,
+});
 
-const save = () => {
-  const tmp = `${DB_FILE}.tmp`;
-  writeFileSync(tmp, JSON.stringify(db, null, 2));
-  renameSync(tmp, DB_FILE);
+let db = emptyDb();
+
+const reloadData = async () => {
+  if (!driver) return;
+  const result = await query("SELECT collection, id, data FROM " + DATA_TABLE + " ORDER BY collection, position");
+  const fresh = emptyDb();
+  for (const row of result.rows) {
+    let value = row.data;
+    if (driver.kind === "libsql" && typeof value === "string") {
+      try { value = JSON.parse(value); } catch { /* keep raw string */ }
+    }
+    if (row.collection === "settings") fresh.settings = value || {};
+    else if (row.collection === "meta") fresh[row.id] = value;
+    else if (ARRAY_COLLECTIONS.includes(row.collection)) fresh[row.collection].push(value);
+  }
+  db = fresh;
 };
+
+const withRetry = async (fn, attempts = 5) => {
+  let last;
+  for (let i = 0; i < attempts; i++) {
+    try { return await fn(); }
+    catch (error) { last = error; await new Promise((resolve) => setTimeout(resolve, 500 * (i + 1))); }
+  }
+  throw last;
+};
+
+const writeData = async (collections = []) => {
+  if (!driver) {
+    const tmp = `${DB_FILE}.tmp`;
+    writeFileSync(tmp, JSON.stringify(db, null, 2));
+    renameSync(tmp, DB_FILE);
+    return;
+  }
+  const names = (Array.isArray(collections) && collections.length ? collections : Array.isArray(collections) ? [] : [collections]);
+  const targets = names.length ? names : [...ARRAY_COLLECTIONS, "settings", "meta"];
+  const insert = "INSERT INTO " + DATA_TABLE + " (collection, id, position, data) VALUES ($1, $2, $3, $4)";
+  await withTransaction(async (run) => {
+    for (const name of targets) {
+      await run("DELETE FROM " + DATA_TABLE + " WHERE collection = $1", [name]);
+      if (name === "settings") {
+        await run(insert, [name, "__settings__", 0, JSON.stringify(db.settings || {})]);
+      } else if (name === "meta") {
+        for (const key of META_KEYS) {
+          if (db[key] !== undefined) await run(insert, [name, key, 0, JSON.stringify(db[key])]);
+        }
+      } else if (ARRAY_COLLECTIONS.includes(name)) {
+        for (const [index, row] of (db[name] || []).entries()) {
+          await run(insert, [name, row.id || `${name}-${index}`, index, JSON.stringify(row)]);
+        }
+      }
+    }
+  });
+};
+
+const save = async (collections = []) => {
+  if (!driver) {
+    const tmp = `${DB_FILE}.tmp`;
+    writeFileSync(tmp, JSON.stringify(db, null, 2));
+    renameSync(tmp, DB_FILE);
+    return;
+  }
+  await withRetry(() => writeData(collections));
+};
+
+const initStore = async () => {
+  mkdirSync(UPLOADS, { recursive: true });
+  if (!driver) {
+    if (!existsSync(DB_FILE)) {
+      console.error("Database missing. Run: node seed.mjs <backup-directory>");
+      process.exit(1);
+    }
+    db = JSON.parse(readFileSync(DB_FILE, "utf8"));
+    console.log("Data: " + DB_FILE);
+    return;
+  }
+  const dataColumn = driver.kind === "postgres" ? "data JSONB NOT NULL" : "data TEXT NOT NULL";
+  const blobColumn = driver.kind === "postgres" ? "data BYTEA NOT NULL" : "data BLOB NOT NULL";
+  await query(
+    "CREATE TABLE IF NOT EXISTS " + DATA_TABLE + " (" +
+    "collection TEXT NOT NULL, id TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0, " + dataColumn + ", " +
+    "PRIMARY KEY (collection, id))"
+  );
+  await query(
+    "CREATE TABLE IF NOT EXISTS " + BLOB_TABLE + " (" +
+    "id TEXT PRIMARY KEY, file_name TEXT NOT NULL, mime_type TEXT NOT NULL, " + blobColumn + ", created_at TEXT NOT NULL)"
+  );
+  await reloadData();
+  const empty = ARRAY_COLLECTIONS.every((key) => !db[key]?.length) && !Object.keys(db.settings || {}).length;
+  if (empty) {
+    const seed = existsSync(DB_FILE) ? JSON.parse(readFileSync(DB_FILE, "utf8")) : {};
+    db = { ...emptyDb(), ...seed };
+    await save();
+    console.log("Seeded shared database from data/db.json");
+  }
+  console.log("Data: " + (driver.kind === "libsql" ? "Turso/libSQL (shared)" : "Render Postgres (shared)"));
+};
+
+await initStore();
+
+if (driver) {
+  setInterval(() => {
+    withRetry(reloadData, 3).catch((error) => console.error("Refresh failed:", error.message));
+  }, 5000).unref();
+}
 
 const send = (res, status, body, headers = {}) => {
   res.writeHead(status, { "content-type": "application/json; charset=utf-8", ...headers });
@@ -80,7 +248,7 @@ const requireAdmin = (req, res) => {
   return user;
 };
 
-const createSession = (user, res) => {
+const createSession = async (user, res) => {
   const token = crypto.randomBytes(24).toString("hex");
   db.sessions = db.sessions.filter((s) => new Date(s.expiresAt) > new Date());
   db.sessions.push({
@@ -88,7 +256,7 @@ const createSession = (user, res) => {
     createdAt: new Date().toISOString(),
     expiresAt: new Date(Date.now() + 30 * 864e5).toISOString(),
   });
-  save();
+  await save("sessions");
   res.writeHead(200, {
     "content-type": "application/json; charset=utf-8",
     "set-cookie": `watchnew_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 86400}`,
@@ -142,7 +310,7 @@ const server = http.createServer(async (req, res) => {
   try {
     const { pathname } = new URL(req.url, `http://${req.headers.host || HOST}`);
 
-    if (pathname === "/api/health") return send(res, 200, { status: "ok", app: "Watch New", time: new Date().toISOString() });
+    if (pathname === "/api/health") return send(res, 200, { status: "ok", app: "Watch New", storage: driver ? (driver.kind === "libsql" ? "turso" : "postgres") : "json", time: new Date().toISOString() });
 
     if (pathname === "/api/public" && req.method === "GET") {
       const visible = (items) => items.filter((item) => item.published !== false);
@@ -176,8 +344,8 @@ const server = http.createServer(async (req, res) => {
       const now = new Date().toISOString();
       const user = { id: crypto.randomUUID(), name: String(name).trim(), email: cleanEmail, passwordHash: bcrypt.hashSync(String(password), 10), role: "USER", avatarUrl: null, emailVerifiedAt: null, createdAt: now, updatedAt: now };
       db.users.push(user);
-      save();
-      return createSession(user, res);
+      await save("users");
+      return await createSession(user, res);
     }
 
     if (pathname === "/api/profile" && req.method === "POST") {
@@ -190,7 +358,7 @@ const server = http.createServer(async (req, res) => {
         user.passwordHash = bcrypt.hashSync(String(password), 10);
       }
       user.updatedAt = new Date().toISOString();
-      save();
+      await save("users");
       return send(res, 200, { user: publicUser(user) });
     }
 
@@ -198,14 +366,15 @@ const server = http.createServer(async (req, res) => {
       const user = sessionUser(req);
       if (!user) return send(res, 401, { error: "Sign in required." });
       const { kind, movieId, seriesId } = await readBody(req);
-      const collection = kind === "watchlist" ? db.watchlist : db.favorites;
+      const target = kind === "watchlist" ? "watchlist" : "favorites";
+      const collection = db[target];
       const key = seriesId ? "seriesId" : "movieId";
       const value = seriesId || movieId;
       if (!value) return send(res, 400, { error: "Select a movie or a series." });
       const index = collection.findIndex((row) => row.userId === user.id && row[key] === value);
       if (index >= 0) collection.splice(index, 1);
       else collection.unshift({ id: crypto.randomUUID(), userId: user.id, [key]: value, createdAt: new Date().toISOString() });
-      save();
+      await save(target);
       return send(res, 200, { ok: true, saved: index < 0 });
     }
 
@@ -221,7 +390,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (progressSeconds !== undefined) row.progressSeconds = Number(progressSeconds) || 0;
       row.watchedAt = new Date().toISOString();
-      save();
+      await save("watchHistory");
       return send(res, 200, { ok: true });
     }
 
@@ -231,13 +400,13 @@ const server = http.createServer(async (req, res) => {
       if (!user || !bcrypt.compareSync(String(password || ""), user.passwordHash)) {
         return send(res, 401, { error: "Invalid email or password." });
       }
-      return createSession(user, res);
+      return await createSession(user, res);
     }
 
     if (pathname === "/api/logout" && req.method === "POST") {
       const token = getCookies(req).watchnew_session;
       db.sessions = db.sessions.filter((s) => s.token !== token);
-      save();
+      await save("sessions");
       res.writeHead(200, { "content-type": "application/json; charset=utf-8", "set-cookie": "watchnew_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" });
       return res.end(JSON.stringify({ ok: true }));
     }
@@ -258,6 +427,7 @@ const server = http.createServer(async (req, res) => {
       const { type, item } = await readBody(req);
       if (type === "setting") {
         db.settings[item.key] = item.value;
+        await save("settings");
       } else {
         const collection = COLLECTIONS[type];
         if (!collection) return send(res, 400, { error: `Unknown type: ${type}` });
@@ -277,10 +447,9 @@ const server = http.createServer(async (req, res) => {
           record.createdAt = record.createdAt || new Date().toISOString();
           db[collection].unshift(record);
         }
-        save();
+        await save(collection);
         return send(res, 200, { ok: true, item: publicUser(record) });
       }
-      save();
       return send(res, 200, { ok: true, item });
     }
 
@@ -290,13 +459,19 @@ const server = http.createServer(async (req, res) => {
       const collection = COLLECTIONS[type];
       if (!collection) return send(res, 400, { error: `Unknown type: ${type}` });
       db[collection] = db[collection].filter((row) => row.id !== id);
+      const affected = new Set([collection]);
       if (type === "series") {
         const seasonIds = db.seasons.filter((s) => s.seriesId === id).map((s) => s.id);
         db.seasons = db.seasons.filter((s) => s.seriesId !== id);
         db.episodes = db.episodes.filter((e) => !seasonIds.includes(e.seasonId));
+        affected.add("seasons");
+        affected.add("episodes");
       }
-      if (type === "season") db.episodes = db.episodes.filter((e) => e.seasonId !== id);
-      save();
+      if (type === "season") {
+        db.episodes = db.episodes.filter((e) => e.seasonId !== id);
+        affected.add("episodes");
+      }
+      await save([...affected]);
       return send(res, 200, { ok: true });
     }
 
@@ -308,10 +483,18 @@ const server = http.createServer(async (req, res) => {
       const id = crypto.randomUUID();
       const bytes = Buffer.from(String(base64 || ""), "base64");
       if (!bytes.length || bytes.length > 20 * 1024 * 1024) return send(res, 400, { error: "Images must be under 20 MB." });
-      writeFileSync(path.join(UPLOADS, `${id}.${ext}`), bytes);
-      const image = { id, mimeType, fileName: `${id}.${ext}`, createdAt: new Date().toISOString(), originalName: fileName || "upload" };
+      const storedName = `${id}.${ext}`;
+      if (driver) {
+        await withRetry(() => query(
+          "INSERT INTO " + BLOB_TABLE + " (id, file_name, mime_type, data, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING",
+          [id, storedName, mimeType, bytes, new Date().toISOString()]
+        ));
+      } else {
+        writeFileSync(path.join(UPLOADS, storedName), bytes);
+      }
+      const image = { id, mimeType, fileName: storedName, createdAt: new Date().toISOString(), originalName: fileName || "upload" };
       db.images.unshift(image);
-      save();
+      await save("images");
       return send(res, 200, { ok: true, image, url: `/api/uploads/${id}` });
     }
 
@@ -337,7 +520,10 @@ const server = http.createServer(async (req, res) => {
           episode.videoUrl = link; episodes++;
         } else errors.push(`Line ${index + 1}: unknown type "${type}"`);
       });
-      if (movies || episodes) save();
+      const affected = [];
+      if (movies) affected.push("movies");
+      if (episodes) affected.push("episodes");
+      if (affected.length) await save(affected);
       return send(res, 200, { ok: true, movies, episodes, errorCount: errors.length, errors: errors.slice(0, 20) });
     }
 
@@ -356,9 +542,12 @@ const server = http.createServer(async (req, res) => {
         for (const image of unused) {
           const file = path.join(UPLOADS, image.fileName);
           if (existsSync(file)) { try { unlinkSync(file); } catch { /* keep going */ } }
+          if (driver) {
+            try { await query("DELETE FROM " + BLOB_TABLE + " WHERE id = $1", [image.id]); } catch { /* keep going */ }
+          }
         }
         db.images = db.images.filter((image) => !unused.includes(image));
-        save();
+        await save("images");
         return send(res, 200, { ok: true, applied: true, scanned: db.images.length + unused.length, removed: unused.length, kept: db.images.length });
       }
       return send(res, 200, {
@@ -372,7 +561,19 @@ const server = http.createServer(async (req, res) => {
     if (uploadMatch && req.method === "GET") {
       const image = db.images.find((i) => i.id === uploadMatch[1]);
       if (!image) return send(res, 404, { error: "Image not found." });
-      const file = path.join(UPLOADS, image.fileName);
+      if (driver) {
+        try {
+          const blob = await query("SELECT mime_type, data FROM " + BLOB_TABLE + " WHERE id = $1", [uploadMatch[1]]);
+          if (blob.rowCount) {
+            const bytes = driver.kind === "libsql" ? Buffer.from(blob.rows[0].data) : blob.rows[0].data;
+            res.writeHead(200, { "content-type": blob.rows[0].mime_type || image.mimeType, "cache-control": "public, max-age=3600" });
+            return res.end(bytes);
+          }
+        } catch (error) {
+          console.error("Blob lookup failed, trying local file:", error.message);
+        }
+      }
+      const file = path.join(UPLOADS, path.basename(image.fileName || ""));
       if (!existsSync(file)) return send(res, 404, { error: "Image not found." });
       res.writeHead(200, { "content-type": image.mimeType, "cache-control": "public, max-age=3600" });
       const stream = createReadStream(file);
@@ -383,7 +584,7 @@ const server = http.createServer(async (req, res) => {
     if (pathname === "/api/view" && req.method === "POST") {
       const { id } = await readBody(req);
       const movie = db.movies.find((m) => m.id === id);
-      if (movie) { movie.views = (movie.views || 0) + 1; save(); }
+      if (movie) { movie.views = (movie.views || 0) + 1; await save("movies"); }
       return send(res, 200, { ok: true });
     }
 
@@ -398,6 +599,5 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`Watch New running at http://${HOST}:${PORT}`);
-  console.log(`Data: ${DB_FILE}`);
-  console.log(`Admin: http://${HOST}:${PORT}/#/admin`);
+  console.log(`Admin: http://${HOST}:${PORT}/admin`);
 });
