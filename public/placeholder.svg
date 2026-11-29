@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 300">
+  <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#1b2436"/><stop offset="1" stop-color="#0d1320"/></linearGradient></defs>
+  <rect width="200" height="300" fill="url(#g)"/>
+  <circle cx="100" cy="126" r="34" fill="none" stroke="#e50914" stroke-width="5"/>
+  <path d="M88 108l28 18-28 18z" fill="#e50914"/>
+  <text x="100" y="205" fill="#96a3ba" font-family="sans-serif" font-size="15" text-anchor="middle">WATCH NEW</text>
+</svg>

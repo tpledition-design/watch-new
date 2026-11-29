@@ -1,0 +1,16 @@
+{
+  "name": "watch-new",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "WATCH NEW streaming platform",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.0"
+  }
+}
