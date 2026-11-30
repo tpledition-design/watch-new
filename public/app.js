@@ -4,6 +4,27 @@ const S = { public: null, admin: null, user: null, query: "", page: {}, mediaTar
 
 const esc = (v) => String(v ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const img = (url) => (url && (url.startsWith("/") || /^https?:\/\//.test(url)) ? url : "/placeholder.svg");
+
+const prepareImageForUpload = async (file) => {
+  if (!file) return null;
+  if (file.type === "image/gif") return { file, resized: false };
+  try {
+    const bitmap = await createImageBitmap(file);
+    const longest = Math.max(bitmap.width, bitmap.height);
+    const scale = Math.min(1, 2400 / longest);
+    if (scale >= 1 && file.size <= 5 * 1024 * 1024) { bitmap.close?.(); return { file, resized: false }; }
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close?.();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
+    if (!blob) return { file, resized: false };
+    const name = String(file.name || "image").replace(/\.[^.]+$/, "") + ".jpg";
+    return { file: new File([blob], name, { type: "image/jpeg" }), resized: true };
+  } catch { return { file, resized: false }; }
+};
+
 const fmt = (n) => Number(n || 0).toLocaleString();
 const slugify = (value) => String(value || "")
   .toLowerCase()
@@ -26,7 +47,9 @@ const api = async (url, options = {}) => {
     opts.headers = { "content-type": "application/json", ...(opts.headers || {}) };
     opts.body = JSON.stringify(opts.body);
   }
-  const response = await fetch(url, opts);
+  let response;
+  try { response = await fetch(url, opts); }
+  catch { throw new Error("Cannot reach the server. Check your connection and try again — the site may be waking up."); }
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
   return data;
@@ -839,8 +862,10 @@ function adminMedia() {
     document.getElementById("mediaUpload").addEventListener("change", async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
-      const base64 = await new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(r.result.split(",")[1]); r.readAsDataURL(file); });
-      try { await api("/api/admin/upload", { method: "POST", body: { fileName: file.name, mimeType: file.type, base64 } }); S.admin = null; render(); toast("Image added."); }
+      const prepared = await prepareImageForUpload(file);
+      const chosen = prepared.file;
+      const base64 = await new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(r.result.split(",")[1]); r.readAsDataURL(chosen); });
+      try { await api("/api/admin/upload", { method: "POST", body: { fileName: chosen.name, mimeType: chosen.type, base64 } }); S.admin = null; render(); toast(prepared.resized ? "Large photo resized and added." : "Image added."); }
       catch (err) { toast(err.message, true); }
     });
   });
@@ -1023,11 +1048,13 @@ function bindMediaFields(root) {
       const name = box?.querySelector(".media-name");
       const previous = name?.textContent;
       if (name) name.textContent = "Uploading...";
+      const prepared = await prepareImageForUpload(file);
+      const chosen = prepared.file;
       const base64 = await new Promise((resolve) => {
         const reader = new FileReader();
         reader.onload = () => resolve(String(reader.result).split(",")[1] || null);
         reader.onerror = () => resolve(null);
-        reader.readAsDataURL(file);
+        reader.readAsDataURL(chosen);
       });
       if (!base64) {
         if (name) name.textContent = previous;
@@ -1036,10 +1063,10 @@ function bindMediaFields(root) {
         return;
       }
       try {
-        const data = await api("/api/admin/upload", { method: "POST", body: { fileName: file.name, mimeType: file.type || "image/jpeg", base64 } });
+        const data = await api("/api/admin/upload", { method: "POST", body: { fileName: chosen.name, mimeType: chosen.type || "image/jpeg", base64 } });
         if (S.admin) S.admin.images.unshift(data.image);
         setMediaValue(target, `/api/uploads/${data.image.id}`);
-        toast("Image uploaded.");
+        toast(prepared.resized ? "Large photo resized and uploaded." : "Image uploaded.");
       } catch (err) {
         if (name) name.textContent = previous;
         toast(err.message, true);
@@ -1150,12 +1177,14 @@ function openMediaPicker(target) {
   root.querySelector("#pickerUpload").addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const base64 = await new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(r.result.split(",")[1]); r.readAsDataURL(file); });
+    const prepared = await prepareImageForUpload(file);
+    const chosen = prepared.file;
+    const base64 = await new Promise((resolve) => { const r = new FileReader(); r.onload = () => resolve(r.result.split(",")[1]); r.readAsDataURL(chosen); });
     try {
-      const data = await api("/api/admin/upload", { method: "POST", body: { fileName: file.name, mimeType: file.type, base64 } });
+      const data = await api("/api/admin/upload", { method: "POST", body: { fileName: chosen.name, mimeType: chosen.type, base64 } });
       if (S.admin) S.admin.images.unshift(data.image);
       setMediaValue(target, `/api/uploads/${data.image.id}`);
-      root.remove(); toast("Image uploaded.");
+      root.remove(); toast(prepared.resized ? "Large photo resized and uploaded." : "Image uploaded.");
     } catch (err) { toast(err.message, true); }
   });
 }

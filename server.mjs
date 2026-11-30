@@ -268,12 +268,16 @@ const readBody = (req) =>
   new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let tooLarge = false;
     req.on("data", (chunk) => {
+      if (tooLarge) return;
       size += chunk.length;
       if (size > 45 * 1024 * 1024) {
-        reject(new Error("Body too large (max 45 MB)."));
-        req.destroy();
-      } else chunks.push(chunk);
+        tooLarge = true;
+        reject(new Error("Image too large for upload. Please use a smaller photo (under 20 MB)."));
+        return;
+      }
+      chunks.push(chunk);
     });
     req.on("end", () => {
       try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}); }
