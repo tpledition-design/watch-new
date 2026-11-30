@@ -5,6 +5,14 @@ const S = { public: null, admin: null, user: null, query: "", page: {}, mediaTar
 const esc = (v) => String(v ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const img = (url) => (url && (url.startsWith("/") || /^https?:\/\//.test(url)) ? url : "/placeholder.svg");
 
+const CONTACT_FACEBOOK = "https://www.facebook.com/profile.php?id=61596909996789";
+const CONTACT_WHATSAPP_DISPLAY = "0793551215";
+const CONTACT_WHATSAPP_URL = "https://wa.me/250793551215";
+const contactLinks = () => `
+  <a href="${CONTACT_FACEBOOK}" target="_blank" rel="noopener noreferrer">Facebook</a>
+  <span aria-hidden="true">·</span>
+  <a href="${CONTACT_WHATSAPP_URL}" target="_blank" rel="noopener noreferrer">WhatsApp ${CONTACT_WHATSAPP_DISPLAY}</a>`;
+
 const prepareImageForUpload = async (file) => {
   if (!file) return null;
   if (file.type === "image/gif") return { file, resized: false };
@@ -178,6 +186,7 @@ const siteHeader = (active = "") => `
 const footer = () => `<footer>
   <div class="footer-brand">WATCH NEW <span>AGASOBANUYE NETWORK</span></div>
   <p>New version of AGASOBANUYE NEW. Movies and series are shown from this site's own database.</p>
+  <p class="footer-contact">Contact us: ${contactLinks()}</p>
   <p class="small">Videos play from authorized Google Drive or MEGA links only.</p>
 </footer>`;
 
@@ -649,7 +658,7 @@ function publicAbout() {
     <div class="panel" style="margin-top:20px;padding:20px"><h2>How it works</h2>
       <p>All movies, series and episodes come from the original database. This version runs locally on this PC with a professional admin panel.</p>
       <p>To add a movie, click <a href="/admin" style="color:var(--brand-2)">Admin</a>. ${esc(S.public.settings.announcement || "")}</p>
-      <p class="meta">Contact: ${esc(S.public.settings.contactEmail || "")}</p></div>`;
+      <p class="meta">Contact us: ${contactLinks()}${S.public.settings.contactEmail ? ` · Email ${esc(S.public.settings.contactEmail)}` : ""}</p></div>`;
   mount(siteHeader("about") + `<main class="container">${content}</main>` + footer());
 }
 
@@ -782,8 +791,8 @@ function publicHelp() {
         <p>Google Drive, YouTube, Vimeo, Dailymotion, MEGA, and direct MP4/WebM links play inside the player. Use the <b>Download</b> button under the player to save a copy to your phone or computer: direct files and Google Drive start immediately, while MEGA and MediaFire open their own download buttons. Some providers do not allow downloads.</p></div>
       <div class="panel" style="padding:20px"><h2>Your account</h2>
         <p>Create an account to save favourites, build a watchlist and continue watching. Manage everything from <a href="/profile" style="color:var(--brand-2)">My profile</a>.</p></div>
-      <div class="panel" style="padding:20px"><h2>Contact</h2>
-        <p>Questions or missing links? Email <b>${esc(d.settings.contactEmail || "hello@agasobanye.local")}</b>.</p>
+      <div class="panel" style="padding:20px"><h2>Contact us</h2>
+        <p>Questions or missing links? Reach us on ${contactLinks()} or email <b>${esc(d.settings.contactEmail || "hello@agasobanye.local")}</b>.</p>
         <p class="meta">${esc(d.settings.announcement || "")}</p></div>
     </div>`;
   mount(siteHeader("help") + `<main class="container">${content}</main>` + footer());
