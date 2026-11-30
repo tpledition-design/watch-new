@@ -124,12 +124,23 @@ const resolveVideo = (value) => {
   const daily = original.match(/(?:dailymotion\.com\/(?:video|embed\/video)\/|dai\.ly\/)([A-Za-z0-9]+)/);
   if (daily) return { mode: "embed", url: `https://www.dailymotion.com/embed/video/${daily[1]}`, original, note: "Playing from Dailymotion inside WATCH NEW." };
 
+  const megaNew = original.match(/^https?:\/\/(?:www\.)?mega\.nz\/(?:file|embed)\/([A-Za-z0-9_-]+)#([A-Za-z0-9_-]+)/i);
+  const megaOld = original.match(/^https?:\/\/(?:www\.)?mega\.nz\/(?:embed)?#!([A-Za-z0-9_-]+)!([A-Za-z0-9_-]+)/i);
+  const mega = megaNew || megaOld;
+  if (mega) {
+    return { mode: "embed", url: `https://mega.nz/embed/${mega[1]}#${mega[2]}`, original, note: "Playing from MEGA's embedded player inside WATCH NEW." };
+  }
+
   if (/\.(mp4|webm|ogg|m4v|mov|m3u8)(\?|$)/i.test(original)) {
     return { mode: "video", url: original, original, note: "Direct video file — playback depends on your device and connection." };
   }
 
-  if (/mega\.nz|mediafire\.com/i.test(original)) {
-    return { mode: "external", url: original, original, note: "MEGA/MediaFire share pages cannot play inside WATCH NEW. Replace the link with a direct .mp4/.webm file URL to play here." };
+  if (/mediafire\.com/i.test(original)) {
+    return { mode: "external", url: original, original, note: "MediaFire share pages cannot play inside WATCH NEW. Replace the link with a direct .mp4/.webm file URL to play here." };
+  }
+
+  if (/mega\.nz/i.test(original)) {
+    return { mode: "external", url: original, original, note: "This MEGA link is missing its #key or is a folder. Paste the full file link including the #key to play it here." };
   }
 
   return { mode: "external", url: original, original, note: "This source cannot be embedded here. Use the button below to open it." };
@@ -904,7 +915,7 @@ const FIELDS = {
     { k: "categoryId", l: "Category", type: "select", options: () => S.admin.categories.map((c) => [c.id, c.name]) },
     { k: "posterUrl", l: "Poster URL", type: "media", full: true },
     { k: "backdropUrl", l: "Backdrop URL", type: "media", full: true },
-    { k: "videoUrl", l: "Movie link", full: true, placeholder: "Drive / YouTube / Vimeo / direct MP4 link", hint: "Drive, YouTube and Vimeo play inside the site. For MEGA/MediaFire, paste the direct .mp4 file link — not the share page." },
+    { k: "videoUrl", l: "Movie link", full: true, placeholder: "Drive / YouTube / Vimeo / MEGA / direct MP4 link", hint: "Drive, YouTube, Vimeo and MEGA play inside the site. Paste the full MEGA link including its #key. MediaFire needs a direct .mp4." },
     { k: "trailerUrl", l: "Trailer link", full: true, placeholder: "https://youtube.com/watch?v=... or direct MP4", hint: "Trailer opens inside WATCH NEW on its own page." },
     { k: "featured", l: "Featured", type: "checkbox" }, { k: "published", l: "Published", type: "checkbox" },
   ],
@@ -926,7 +937,7 @@ const FIELDS = {
     { k: "seasonId", l: "Season", type: "select", options: () => S.admin.seasons.map((s) => [`${s.id}`, `S${s.number} — ${S.admin.series.find((x) => x.id === s.seriesId)?.title || ""}`]), req: true },
     { k: "number", l: "Episode number", type: "number", req: true }, { k: "title", l: "Name", req: true },
     { k: "description", l: "Description", type: "textarea", full: true },
-    { k: "videoUrl", l: "Episode link", full: true, placeholder: "Drive / YouTube / Vimeo / direct MP4 link", hint: "For MEGA/MediaFire, paste the direct .mp4 file link — not the share page." }, { k: "driveFileId", l: "Drive file ID" },
+    { k: "videoUrl", l: "Episode link", full: true, placeholder: "Drive / YouTube / Vimeo / MEGA / direct MP4 link", hint: "MEGA plays here with the full #key. MediaFire needs a direct .mp4 file link." }, { k: "driveFileId", l: "Drive file ID" },
     { k: "durationMinutes", l: "Minutes", type: "number" }, { k: "backdropUrl", l: "Backdrop URL", type: "media", full: true },
     { k: "useSeasonBackdrop", l: "Use season backdrop", type: "checkbox" }, { k: "published", l: "Published", type: "checkbox" },
   ],
@@ -1006,11 +1017,20 @@ function bindLinkHints(root) {
     if (!hint) return;
     const normal = hint.textContent;
     const check = () => {
-      const blocked = /mega\.nz|mediafire\.com/i.test(input.value);
+      const value = input.value;
+      const megaValid = /^https?:\/\/(?:www\.)?mega\.nz\/(?:file|embed)\/[A-Za-z0-9_-]+#[A-Za-z0-9_-]+/i.test(value)
+        || /^https?:\/\/(?:www\.)?mega\.nz\/(?:embed)?#![A-Za-z0-9_-]+![A-Za-z0-9_-]+/i.test(value);
+      const mega = /mega\.nz/i.test(value);
+      const mediafire = /mediafire\.com/i.test(value);
+      const blocked = mediafire || (mega && !megaValid);
       hint.classList.toggle("warn", blocked);
-      hint.textContent = blocked
-        ? "MEGA/MediaFire share pages cannot play inside WATCH NEW. Paste a direct .mp4/.webm file link instead."
-        : normal;
+      hint.textContent = megaValid
+        ? "MEGA link will play in the embedded MEGA player. Keep the full #key."
+        : mediafire
+          ? "MediaFire share pages cannot play inside WATCH NEW. Paste a direct .mp4/.webm file link instead."
+          : mega
+            ? "Paste the full MEGA file link including the #key to play it here."
+            : normal;
     };
     check();
     input.addEventListener("input", check);
