@@ -226,7 +226,7 @@ const collectButton = (kind, type, id) =>
   `<button class="btn secondary small" data-act="collect" data-kind="${kind}" data-type="${type}" data-id="${esc(id)}">${kind === "favorite" ? "♡ Favourite" : "＋ Watchlist"}</button>`;
 
 const genreName = (id) => S.public?.genres.find((g) => g.id === id)?.name || "Movie";
-const featuredMovies = () => S.public.movies.filter((m) => m.featured === true && m.published !== false && (m.backdropUrl || m.posterUrl));
+const featuredMovies = () => S.public.movies.filter((m) => m.featured === true && m.published !== false);
 
 const categoryTiles = (items, kind, countFn) => items.map((item) => {
   const count = countFn(item);
@@ -297,15 +297,87 @@ function startSlideshow(root) {
   play();
 }
 
+const scoreOf = (item) => {
+  const n = Number(item?.rating);
+  return Number.isFinite(n) && n > 0 && n <= 10 ? n.toFixed(1) : "";
+};
+const byViews = (a, b) => (Number(b.views || 0) - Number(a.views || 0)) || String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+const byNewest = (a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")) || Number(b.releaseYear || 0) - Number(a.releaseYear || 0);
+
+const mbCard = (m, rank = 0, type = "movie") => {
+  const href = type === "series" ? `/series/${encodeURIComponent(m.slug)}` : `/movie/${encodeURIComponent(m.slug)}`;
+  const score = scoreOf(m);
+  const genre = genreName(m.genreId);
+  const subtitle = [m.releaseYear, genre && genre !== "Movie" ? genre : ""].filter(Boolean).map((s) => esc(s)).join(" · ");
+  return `<a class="mb-card" href="${href}">
+    <div class="mb-poster">
+      <img src="${img(m.backdropUrl || m.posterUrl)}" alt="${esc(m.title)}" loading="lazy">
+      ${rank ? `<span class="mb-rank">${rank}</span>` : ""}
+      ${score ? `<span class="mb-score">★ ${score}</span>` : ""}
+      <span class="mb-play">▶</span>
+    </div>
+    <h3>${esc(m.title)}</h3>
+    <p>${subtitle || "Watch now"}</p>
+  </a>`;
+};
+
+const mbRail = ({ title, items, more, id, card, note = "", flame = false }) => {
+  if (!items.length) return "";
+  const render = card || ((m) => mbCard(m));
+  return `<section class="mb-section" id="mb-${id}">
+    <div class="mb-section-head">
+      <div class="mb-section-title"><h2>${esc(title)}${flame ? " 🔥" : ""}</h2>${note ? `<span>${esc(note)}</span>` : ""}</div>
+      <div class="mb-section-actions"><a href="${esc(more)}">More</a>
+        <button type="button" data-mb-rail="${id}" data-mb-dir="-1" aria-label="Scroll ${esc(title)} left">‹</button>
+        <button type="button" data-mb-rail="${id}" data-mb-dir="1" aria-label="Scroll ${esc(title)} right">›</button></div>
+    </div>
+    <div class="mb-track" id="mb-track-${id}">${items.map((item, i) => render(item, i + 1)).join("")}</div>
+  </section>`;
+};
+
+const mbPlaylists = () => {
+  const cats = S.public.categories.slice(0, 10);
+  if (!cats.length) return "";
+  return `<section class="mb-section mb-playlist-section">
+    <div class="mb-section-head"><div class="mb-section-title"><h2>Popular Playlist</h2><span>All collections come from the WATCH NEW library</span></div>
+      <div class="mb-section-actions"><a href="/categories">All playlists</a></div></div>
+    <div class="mb-playlist-grid">${cats.map((c) => {
+      const items = S.public.movies.filter((m) => m.categoryId === c.id);
+      const cover = items[0];
+      return `<a class="mb-playlist" href="/category/${encodeURIComponent(c.id)}">
+        <div class="mb-playlist-art"><img src="${img(cover?.backdropUrl || cover?.posterUrl)}" alt="" loading="lazy"><span>${items.length} title${items.length === 1 ? "" : "s"}</span></div>
+        <div class="mb-playlist-copy"><b>${esc(c.name)}</b><small>By WATCH NEW</small></div>
+      </a>`;
+    }).join("")}</div>
+  </section>`;
+};
+
+const mbHomeTabs = () => {
+  const names = ["Action", "Drama", "Comedy", "Thriller"];
+  const genres = names.map((name) => S.public.genres.find((g) => g.name === name)).filter(Boolean);
+  return `<nav class="mb-tabs" aria-label="Homepage shortcuts">
+    <a class="active" href="/">Home</a>
+    <a href="/series">TV Show</a>
+    <a href="/movies">Movie</a>
+    ${genres.map((g) => `<a href="/genre/${encodeURIComponent(g.id)}">${esc(g.name)}</a>`).join("")}
+    <a href="/categories">Categories</a>
+  </nav>`;
+};
+
 function publicHome() {
   const d = S.public;
   const slides = featuredMovies().slice(0, 8);
-  const latest = [...d.movies].sort((a, b) => Number(b.releaseYear || 0) - Number(a.releaseYear || 0)).slice(0, 12);
-  const popular = [...d.movies].sort((a, b) => Number(b.views || 0) - Number(a.views || 0)).slice(0, 12);
-  const genreRails = d.genres.map((g) => [g.name, d.movies.filter((m) => m.genreId === g.id), `#/genre/${encodeURIComponent(g.id)}`, `genre-${g.id}`])
-    .filter(([, items]) => items.length >= 2).slice(0, 6);
+  const popular = [...d.movies].sort(byViews);
+  const latest = [...d.movies].sort(byNewest);
+  const genreIds = new Set(d.genres.filter((g) => ["Action", "Adventure", "Sci-Fi", "Thriller"].includes(g.name)).map((g) => g.id));
+  const hollywood = d.movies.filter((m) => genreIds.has(m.genreId)).sort(byViews);
+  const africanIds = new Set(d.categories.filter((c) => /rwanda|africa/i.test(c.name)).map((c) => c.id));
+  const madeInAfrica = d.movies.filter((m) => africanIds.has(m.categoryId) || /kinyarwanda/i.test(m.language || "")).sort(byViews);
+  const genreRails = d.genres.map((g) => ({ name: g.name, items: d.movies.filter((m) => m.genreId === g.id), more: `/genre/${encodeURIComponent(g.id)}`, id: `genre-${g.id}` }))
+    .filter((g) => g.items.length >= 2).slice(0, 8);
 
-  const hero = slides.length ? `<section class="cinematic-hero" aria-label="Featured movies">
+  const hero = slides.length ? `<section class="cinematic-hero mb-hero" aria-label="Live and upcoming">
+    <div class="mb-hero-label">LIVE AND UPCOMING</div>
     <div class="hero-stage">${slides.map(heroSlide).join("")}</div>
     <button type="button" class="hero-arrow prev" data-slide-prev aria-label="Previous featured movie">‹</button>
     <button type="button" class="hero-arrow next" data-slide-next aria-label="Next featured movie">›</button>
@@ -317,24 +389,49 @@ function publicHome() {
     <div class="stats"><span><b>${fmt(d.movies.length)}</b>Movies</span><span><b>${fmt(d.series.length)}</b>Series</span><span><b>${fmt(d.episodes.length)}</b>Episodes</span></div>
   </div></section>`;
 
-  const content = `${hero}
-  <div class="home-sections">
-    ${cardRail({ title: "Featured on WATCH NEW", items: slides, more: "#/movies", id: "featured", note: "Chosen from published movies" })}
-    ${cardRail({ title: "Popular movies", items: popular, more: "#/movies", id: "popular" })}
-    ${cardRail({ title: "Series to binge", items: d.series, more: "#/series", id: "series", card: seriesCard })}
-    ${genreRails.map(([name, items, more, id]) => cardRail({ title: `${name} movies`, items, more, id })).join("")}
-    ${d.categories.length ? `<section class="rail-section"><div class="rail-head"><div><h2>Browse collections</h2><span class="rail-note">Curated from this database</span></div><a href="/categories">All categories →</a></div>
-      <div class="category-grid">${categoryTiles(d.categories, "category", (c) => d.movies.filter((m) => m.categoryId === c.id).length)}</div></section>` : ""}
-    ${cardRail({ title: "Recently added", items: latest, more: "#/movies", id: "latest" })}
+  const continueSection = S.user ? `<section class="mb-section" id="mb-continue">
+    <div class="mb-section-head"><div class="mb-section-title"><h2>Continue watching</h2><span>Pick up where you left off</span></div>
+      <div class="mb-section-actions"><a href="/library">My library</a></div></div>
+    <div class="mb-track" id="mb-continue-track"></div>
+  </section>` : "";
+
+  const content = `${mbHomeTabs()}${hero}
+  <div class="home-sections mb-home">
+    ${mbPlaylists()}
+    ${mbRail({ title: "Trending Now", items: popular.slice(0, 20), more: "/movies", id: "trending", flame: true, note: "Most watched on WATCH NEW" })}
+    ${mbRail({ title: "Top 10", items: popular.slice(0, 10), more: "/movies", id: "top10", note: "Ranked by real views" })}
+    ${mbRail({ title: "Hollywood Movie", items: hollywood, more: "/movies", id: "hollywood" })}
+    ${mbRail({ title: "Western TV", items: d.series, more: "/series", id: "western-tv", card: (s) => mbCard(s, 0, "series") })}
+    ${continueSection}
+    ${genreRails.map((g) => mbRail({ title: `${g.name} movies`, items: g.items, more: g.more, id: g.id })).join("")}
+    ${mbRail({ title: "Made in Africa", items: madeInAfrica, more: "/categories", id: "africa", note: "Rwandan stories and local favourites" })}
+    ${mbRail({ title: "Recently added", items: latest, more: "/movies", id: "latest" })}
   </div>`;
 
   mount(siteHeader() + `<main class="home-main">${content}</main>` + footer(), () => {
     const heroRoot = document.querySelector(".cinematic-hero");
     if (heroRoot) startSlideshow(heroRoot);
-    document.querySelectorAll("[data-rail-dir]").forEach((button) => button.addEventListener("click", () => {
-      const track = document.getElementById(`track-${button.dataset.rail}`);
-      if (track) track.scrollBy({ left: Number(button.dataset.railDir) * Math.max(280, track.clientWidth * 0.8), behavior: "smooth" });
+    document.querySelectorAll("[data-mb-dir]").forEach((button) => button.addEventListener("click", () => {
+      const track = document.getElementById(`mb-track-${button.dataset.mbRail}`);
+      if (track) track.scrollBy({ left: Number(button.dataset.mbDir) * Math.max(280, track.clientWidth * 0.85), behavior: "smooth" });
     }));
+    if (S.user) {
+      api("/api/me").then((r) => {
+        const track = document.getElementById("mb-continue-track");
+        if (!track) return;
+        const items = (r.history || []).slice(0, 12).map((h) => {
+          const m = d.movies.find((x) => x.id === h.movieId);
+          if (!m) return null;
+          const total = Number(m.durationMinutes || 0) * 60;
+          const pct = total > 0 ? Math.min(100, Math.max(0, Math.round((Number(h.progressSeconds || 0) / total) * 100))) : 0;
+          return `<a class="mb-card" href="/watch/${encodeURIComponent(m.slug)}">
+            <div class="mb-poster"><img src="${img(m.backdropUrl || m.posterUrl)}" alt="${esc(m.title)}" loading="lazy"><span class="mb-score">${pct ? `${pct}%` : "Resume"}</span><span class="mb-play">▶</span></div>
+            <h3>${esc(m.title)}</h3><p>${pct ? `${pct}% watched` : "Continue watching"}</p>
+          </a>`;
+        }).filter(Boolean);
+        track.innerHTML = items.length ? items.join("") : `<div class="mb-empty-hint">Start watching a movie and it will appear here.</div>`;
+      }).catch(() => {});
+    }
   });
 }
 
