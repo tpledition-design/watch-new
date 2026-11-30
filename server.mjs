@@ -293,7 +293,7 @@ const COLLECTIONS = {
 
 const mime = {
   ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8", ".webmanifest": "application/manifest+json",
   ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".ico": "image/x-icon",
 };
@@ -590,6 +590,30 @@ const server = http.createServer(async (req, res) => {
       const movie = db.movies.find((m) => m.id === id);
       if (movie) { movie.views = (movie.views || 0) + 1; await save("movies"); }
       return send(res, 200, { ok: true });
+    }
+
+    if (pathname === "/robots.txt" && req.method === "GET") {
+      const base = process.env.SITE_URL || "https://watchnew-9hes.onrender.com";
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=3600" });
+      return res.end(`User-agent: *\nAllow: /\nDisallow: /admin\nDisallow: /api/\nSitemap: ${base}/sitemap.xml\n`);
+    }
+
+    if (pathname === "/sitemap.xml" && req.method === "GET") {
+      const base = process.env.SITE_URL || "https://watchnew-9hes.onrender.com";
+      const xmlEscape = (value) => String(value || "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+      const entries = [
+        { path: "/", lastmod: null },
+        { path: "/movies", lastmod: null },
+        { path: "/series", lastmod: null },
+        { path: "/categories", lastmod: null },
+        { path: "/help", lastmod: null },
+        { path: "/about", lastmod: null },
+        ...db.movies.filter((m) => m.published !== false && m.slug).map((m) => ({ path: `/movie/${encodeURIComponent(m.slug)}`, lastmod: m.updatedAt || m.createdAt })),
+        ...db.series.filter((s) => s.published !== false && s.slug).map((s) => ({ path: `/series/${encodeURIComponent(s.slug)}`, lastmod: s.updatedAt || s.createdAt })),
+      ];
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${entries.map((e) => `<url><loc>${xmlEscape(base + e.path)}</loc>${e.lastmod ? `<lastmod>${xmlEscape(String(e.lastmod).slice(0, 10))}</lastmod>` : ""}</url>`).join("")}</urlset>`;
+      res.writeHead(200, { "content-type": "application/xml; charset=utf-8", "cache-control": "public, max-age=3600" });
+      return res.end(xml);
     }
 
     if (pathname.startsWith("/api/")) return send(res, 404, { error: "Not found." });

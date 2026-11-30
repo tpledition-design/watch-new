@@ -55,6 +55,69 @@ const api = async (url, options = {}) => {
   return data;
 };
 
+const plainText = (value) => String(value || "").replace(/\*\*/g, "").replace(/[#>`*_]/g, "").replace(/\s+/g, " ").trim();
+const absoluteAsset = (value) => {
+  const url = String(value || "");
+  if (/^https?:\/\//i.test(url)) return url;
+  if (url.startsWith("/")) return `${location.origin}${url}`;
+  return `${location.origin}/placeholder.svg`;
+};
+const setMeta = (selector, value) => {
+  const node = document.head.querySelector(selector);
+  if (node && value) node.setAttribute("content", value);
+};
+const applySeo = (parts = []) => {
+  const [head, slug] = parts;
+  const d = S.public;
+  let title = "WATCH NEW — Movies & Series";
+  let description = "Watch movies, TV series and episodes from the Agasobanuye New library.";
+  let image = "/placeholder.svg";
+
+  if (head === "movie" && d) {
+    const m = d.movies.find((x) => x.slug === slug);
+    if (m) {
+      title = `${m.title} — WATCH NEW`;
+      description = plainText(m.description).slice(0, 160) || title;
+      image = m.backdropUrl || m.posterUrl || image;
+    }
+  } else if (head === "series" && d) {
+    const s = d.series.find((x) => x.slug === slug);
+    if (s) {
+      title = `${s.title} — Series on WATCH NEW`;
+      description = plainText(s.description).slice(0, 160) || title;
+      image = s.backdropUrl || s.posterUrl || image;
+    }
+  } else if (head === "watch" && d) {
+    const m = d.movies.find((x) => x.slug === slug);
+    const episode = slug === "episode" ? d.episodes.find((x) => x.id === parts[2]) : null;
+    if (m || episode) {
+      title = `Watch ${m?.title || episode?.title || "now"} — WATCH NEW`;
+      description = plainText(m?.description || episode?.description).slice(0, 160) || title;
+      image = m?.backdropUrl || m?.posterUrl || episode?.backdropUrl || image;
+    }
+  } else if (head === "trailer" && d) {
+    const m = d.movies.find((x) => x.slug === slug);
+    if (m) {
+      title = `${m.title} — Trailer | WATCH NEW`;
+      description = `Watch the official trailer for ${m.title}.`;
+      image = m.backdropUrl || m.posterUrl || image;
+    }
+  } else if (head === "admin") {
+    title = "Admin — WATCH NEW";
+    description = "WATCH NEW admin dashboard.";
+  }
+
+  document.title = title;
+  setMeta('meta[name="description"]', description);
+  setMeta('meta[property="og:title"]', title);
+  setMeta('meta[property="og:description"]', description);
+  setMeta('meta[property="og:image"]', absoluteAsset(image));
+  setMeta('meta[property="og:url"]', `${location.origin}${location.pathname}${location.search}`);
+  setMeta('meta[name="twitter:title"]', title);
+  setMeta('meta[name="twitter:description"]', description);
+  setMeta('meta[name="twitter:image"]', absoluteAsset(image));
+};
+
 let toastTimer;
 function toast(message, isError = false) {
   document.querySelector(".toast")?.remove();
@@ -1353,6 +1416,7 @@ document.addEventListener("click", async (e) => {
 
 async function render() {
   const parts = route();
+  applySeo(parts);
   if (parts[0] === "admin") return renderAdmin(parts.slice(1));
   return renderPublic(parts);
 }
@@ -1369,6 +1433,9 @@ async function boot() {
     return;
   }
   render();
+  if ("serviceWorker" in navigator && /^https?:/.test(location.protocol)) {
+    navigator.serviceWorker.register("/sw.js").catch(() => {});
+  }
 }
 
 boot();
