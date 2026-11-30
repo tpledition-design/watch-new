@@ -63,7 +63,7 @@ img { display: block; max-width: 100%; }
 
 /* Cinematic hero */
 .home-main { padding-bottom: 70px; }
-.cinematic-hero { position: relative; max-width: 1440px; height: clamp(430px, 52vw, 660px); margin: 16px auto 0; overflow: hidden; background: #080808; }
+.cinematic-hero { position: relative; width: 100%; height: clamp(460px, 62vw, 760px); overflow: hidden; background: #080808; }
 .hero-stage { position: absolute; inset: 0; }
 .hero-slide { position: absolute; inset: 0; opacity: 0; transform: translateX(46px) scale(.9); transition: opacity .65s ease, transform .65s ease; pointer-events: none; overflow: hidden; }
 .hero-slide.is-active { opacity: 1; transform: none; z-index: 3; pointer-events: auto; }
@@ -71,7 +71,8 @@ img { display: block; max-width: 100%; }
 .hero-slide.is-next { opacity: .36; transform: translateX(28px) scale(.93); z-index: 2; }
 .hero-slide.is-far { z-index: 1; }
 .hero-media { width: 100%; height: 100%; object-fit: cover; }
-.hero-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8, 8, 8, .97) 0%, rgba(8, 8, 8, .78) 43%, rgba(8, 8, 8, .08) 100%), linear-gradient(0deg, rgba(8, 8, 8, .95) 0%, transparent 42%); }
+.hero-shade { position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8, 8, 8, .98) 0%, rgba(8, 8, 8, .82) 40%, rgba(8, 8, 8, .12) 100%), linear-gradient(0deg, var(--bg) 2%, rgba(8, 8, 8, .92) 26%, transparent 58%); }
+.hero-fade { position: absolute; left: 0; right: 0; bottom: -1px; height: 70px; z-index: 5; background: linear-gradient(0deg, var(--bg), transparent); pointer-events: none; }
 .hero-copy { position: absolute; left: max(28px, 6vw); bottom: 82px; z-index: 4; max-width: 620px; opacity: 0; transform: translateY(14px); transition: opacity .5s ease .12s, transform .5s ease .12s; }
 .hero-slide.is-active .hero-copy { opacity: 1; transform: none; }
 .hero-copy h2 { margin: 0 0 14px; font-size: clamp(36px, 5.2vw, 68px); line-height: 1.03; letter-spacing: -.045em; }
@@ -415,4 +416,37 @@ html[data-theme="light"] .synopsis { color: var(--muted); }
   .header-actions { gap: 8px; }
   .header-actions .btn.small { padding: 6px 10px; font-size: 12px; }
   .brand-name { font-size: 18px; }
+}
+
+/* ===================== Netflix-style home polish ===================== */
+/* Transparent header over the billboard hero, turns solid on scroll */
+.site-header.is-home { background: linear-gradient(180deg, rgba(8, 8, 8, .92), rgba(8, 8, 8, .25) 62%, transparent); border-bottom: 0; backdrop-filter: none; }
+.site-header.is-home.solid { background: rgba(8, 8, 8, .94); border-bottom: 1px solid var(--line); backdrop-filter: blur(18px); }
+.home-main { padding-top: 0; }
+
+/* Hero metadata chips (year · rating · genre · language) */
+.hero-meta { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 18px; color: #d6d6d6; font-size: 13px; font-weight: 700; }
+.hero-meta span:not(:last-child)::after { content: "·"; margin-left: 10px; color: var(--gold); }
+.hero-meta .hero-match { color: var(--ok); }
+
+/* Billboard hero copy sits higher so the bottom fade reads */
+.hero-copy { bottom: clamp(86px, 14vw, 120px); }
+.hero-badge { background: rgba(245, 197, 66, .16); color: var(--gold-bright); border: 1px solid var(--line-strong); }
+
+/* Top 10 numbered rail — Netflix signature */
+.top10-track { display: flex; gap: 0; overflow-x: auto; padding: 26px 3px 8px; scroll-snap-type: x mandatory; scroll-behavior: smooth; }
+.top10-card { position: relative; flex: 0 0 232px; display: flex; align-items: flex-end; scroll-snap-align: start; }
+.top10-num { font-family: "Arial Black", "Inter", system-ui, sans-serif; font-size: clamp(118px, 21vw, 168px); font-weight: 900; line-height: .72; color: #131313; -webkit-text-stroke: 3px rgba(245, 197, 66, .55); margin-right: -38px; z-index: 1; user-select: none; letter-spacing: -.05em; }
+.top10-card .card.poster-card { flex: 0 0 158px; width: 158px; }
+.top10-card .card.poster-card .poster { aspect-ratio: 2 / 3; }
+
+/* Card hover lift, more Netflix-like */
+.poster-card { transition: transform .22s ease, box-shadow .22s ease, border-color .22s ease; }
+.card:hover { transform: translateY(-6px) scale(1.03); box-shadow: 0 22px 48px rgba(0, 0, 0, .65); z-index: 4; }
+
+@media (max-width: 560px) {
+  .top10-card { flex-basis: 196px; }
+  .top10-num { font-size: 112px; margin-right: -28px; }
+  .top10-card .card.poster-card { flex-basis: 138px; width: 138px; }
+  .hero-copy { bottom: 82px; }
 }

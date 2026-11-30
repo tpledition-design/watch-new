@@ -94,7 +94,7 @@ const go = (path) => {
 
 /* ------------------------------ Public site ------------------------------ */
 const siteHeader = (active = "") => `
-<header class="site-header"><div class="inner">
+<header class="site-header${active === "home" ? " is-home" : ""}"><div class="inner">
   <a class="nav-toggle" href="/categories" aria-label="Browse categories">☰</a>
   <a class="brand" href="/"><span class="brand-mark">▶</span><span class="brand-name">Watch New</span></a>
   <nav class="nav">
@@ -243,6 +243,14 @@ const categoryTiles = (items, kind, countFn) => items.map((item) => {
   </a>`;
 }).join("");
 
+const top10Rail = ({ title, items, more, id }) => {
+  if (!items.length) return "";
+  return `<section class="rail-section" id="rail-${id}">
+    <div class="rail-head"><div><h2><span class="rail-icon">🏆</span>${esc(title)}</h2></div><div class="rail-controls"><a href="${esc(more)}">See All</a></div></div>
+    <div class="top10-track" id="track-${id}">${items.map((m, i) => `<div class="top10-card"><span class="top10-num">${i + 1}</span>${movieCard(m)}</div>`).join("")}</div>
+  </section>`;
+};
+
 const cardRail = ({ title, items, more, id, card = movieCard, note = "", icon = "" }) => {
   if (!items.length) return "";
   return `<section class="rail-section" id="rail-${id}">
@@ -274,15 +282,18 @@ const continueCard = (h) => {
 
 const heroSlide = (m, i) => {
   const source = videoSource(m);
+  const meta = [m.releaseYear, m.rating ? "★ " + m.rating : "", genreName(m.genreId), m.language].filter(Boolean).map((t) => "<span>" + esc(t) + "</span>").join("");
   return `<article class="hero-slide ${i === 0 ? "is-active" : ""}" data-index="${i}" aria-hidden="${i === 0 ? "false" : "true"}">
     <img class="hero-media" src="${img(m.backdropUrl || m.posterUrl)}" alt="" ${i === 0 ? "" : 'loading="lazy"'}>
     <div class="hero-shade"></div>
     <div class="hero-copy">
       <span class="hero-badge">${esc(genreName(m.genreId))}</span>
       <h2>${esc(m.title)}</h2>
+      <div class="hero-meta">${meta}</div>
       <p>${esc(m.description || "")}</p>
       <div class="hero-actions">${source ? `<a class="btn gold" href="/watch/${encodeURIComponent(m.slug)}">▶ Watch Now</a>` : ""}<a class="btn ghost" href="/movie/${encodeURIComponent(m.slug)}">More Info</a></div>
     </div>
+    <div class="hero-fade"></div>
   </article>`;
 };
 
@@ -346,6 +357,7 @@ function publicHome() {
 
   const content = `${hero}
   <div class="home-sections">
+    ${top10Rail({ title: "Top 10 in Rwanda Today", items: popular.slice(0, 10), more: "#/movies", id: "top10" })}
     ${cardRail({ title: "Trending Now", items: popular, more: "#/movies", id: "trending", icon: "🔥" })}
     ${cardRail({ title: "Latest Movies", items: latest, more: "#/movies", id: "latest", icon: "🎬" })}
     ${history.length ? cardRail({ title: "Continue Watching", items: history, more: "#/library", id: "continue", icon: "⏰", card: continueCard }) : ""}
@@ -355,9 +367,16 @@ function publicHome() {
       <div class="category-grid">${categoryTiles(d.categories, "category", (c) => d.movies.filter((m) => m.categoryId === c.id).length)}</div></section>` : ""}
   </div>`;
 
-  mount(siteHeader() + `<main class="home-main">${content}</main>` + footer(), () => {
+  mount(siteHeader("home") + `<main class="home-main">${content}</main>` + footer(), () => {
     const heroRoot = document.querySelector(".cinematic-hero");
     if (heroRoot) startSlideshow(heroRoot);
+    const homeHeader = document.querySelector(".site-header.is-home");
+    if (homeHeader) {
+      if (window.__wnHeaderScroll) window.removeEventListener("scroll", window.__wnHeaderScroll);
+      window.__wnHeaderScroll = () => homeHeader.classList.toggle("solid", window.scrollY > 64);
+      window.__wnHeaderScroll();
+      window.addEventListener("scroll", window.__wnHeaderScroll, { passive: true });
+    }
     document.querySelectorAll("[data-rail-dir]").forEach((button) => button.addEventListener("click", () => {
       const track = document.getElementById(`track-${button.dataset.rail}`);
       if (track) track.scrollBy({ left: Number(button.dataset.railDir) * Math.max(280, track.clientWidth * 0.8), behavior: "smooth" });
