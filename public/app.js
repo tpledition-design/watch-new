@@ -146,6 +146,32 @@ const resolveVideo = (value) => {
   return { mode: "external", url: original, original, note: "This source cannot be embedded here. Use the button below to open it." };
 };
 
+const resolveDownload = (value) => {
+  const original = safeSourceUrl(value);
+  if (!original) return null;
+
+  const drive = original.match(/(?:drive\.google\.com\/file\/d\/|drive\.google\.com\/open\?id=|drive\.usercontent\.google\.com\/download\?id=)([A-Za-z0-9_-]+)/);
+  if (drive) return { url: `https://drive.google.com/uc?export=download&id=${drive[1]}`, note: "Downloads from Google Drive. If a warning page appears, press Download there.", direct: false };
+
+  if (/\.(mp4|webm|ogg|m4v|mov|m3u8)(\?|$)/i.test(original)) return { url: original, note: "Direct file download — save it to your phone or computer.", direct: true };
+
+  const megaFile = /^https?:\/\/(?:www\.)?mega\.nz\/(?:file|embed)\/[A-Za-z0-9_-]+#[A-Za-z0-9_-]+/i.test(original)
+    || /^https?:\/\/(?:www\.)?mega\.nz\/(?:embed)?#![A-Za-z0-9_-]+![A-Za-z0-9_-]+/i.test(original);
+  if (megaFile) return { url: original, note: "Opens the MEGA file page — press MEGA's Download button there.", direct: false };
+
+  if (/mediafire\.com/i.test(original)) return { url: original, note: "Opens MediaFire — press its Download button there.", direct: false };
+
+  return { unavailable: true, note: "This provider does not offer a direct download in WATCH NEW." };
+};
+
+const downloadControl = (value, small = false) => {
+  const d = resolveDownload(value);
+  if (!d) return "";
+  const size = small ? " small" : "";
+  if (d.unavailable) return `<button class="btn secondary${size}" disabled title="${esc(d.note)}">⇩ Download</button>`;
+  return `<a class="btn gold${size}" href="${esc(d.url)}" ${d.direct ? "download" : 'target="_blank" rel="noopener noreferrer"'}>⇩ Download</a>`;
+};
+
 const videoSource = (item) => {
   const link = item.videoUrl || (item.driveFileId ? `https://drive.google.com/file/d/${encodeURIComponent(item.driveFileId)}/view` : "");
   return resolveVideo(link);
@@ -166,7 +192,9 @@ const playerBox = (source, poster) => {
   const links = source.mode === "external"
     ? `<a href="${esc(source.original)}" target="_blank" rel="noopener noreferrer">Open original link ↗</a>`
     : "";
-  return `${player}<div class="source-links"><span>${esc(source.note)}</span>${links}</div>`;
+  const d = resolveDownload(source.original);
+  const downloadBar = d ? `<div class="source-download"><span>${esc(d.note)}</span>${downloadControl(source.original, true)}</div>` : "";
+  return `${player}<div class="source-links"><span>${esc(source.note)}</span>${links}</div>${downloadBar}`;
 };
 
 const collectButton = (kind, type, id) =>
@@ -357,7 +385,7 @@ function publicMovie(slug) {
         <div class="tags">${tags.map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
         <p class="synopsis">${esc(m.description)}</p>
         <div class="actions">
-          ${videoSource(m) ? `<a class="btn gold" href="/watch/${encodeURIComponent(m.slug)}">▶ Watch movie</a>` : `<span class="tag">Video unavailable</span>`}
+          ${videoSource(m) ? `<a class="btn gold" href="/watch/${encodeURIComponent(m.slug)}">▶ Watch movie</a>${downloadControl(videoSource(m).original)}` : `<span class="tag">Video unavailable</span>`}
           ${m.trailerUrl ? `<a class="btn secondary" href="/trailer/${encodeURIComponent(m.slug)}">▶ Trailer</a>` : ""}
           ${S.user ? collectButton("favorite", "movie", m.id) + collectButton("watchlist", "movie", m.id) : `<a class="btn secondary small" href="/login">Sign in to save</a>`}
         </div>
@@ -560,7 +588,7 @@ function publicHelp() {
       <div class="panel" style="padding:20px"><h2>How to watch</h2>
         <p>Open <b>Movies</b> or <b>Series</b>, choose a title, then click <b>Watch</b>. Use fullscreen in the player for the best experience.</p></div>
       <div class="panel" style="padding:20px"><h2>Video sources</h2>
-        <p>Google Drive, YouTube, Vimeo and Dailymotion play inside the player. A direct MP4/WebM link also plays here. MEGA and MediaFire share pages cannot be embedded, so they open at the source.</p></div>
+        <p>Google Drive, YouTube, Vimeo, Dailymotion, MEGA, and direct MP4/WebM links play inside the player. Use the <b>Download</b> button under the player to save a copy to your phone or computer: direct files and Google Drive start immediately, while MEGA and MediaFire open their own download buttons. Some providers do not allow downloads.</p></div>
       <div class="panel" style="padding:20px"><h2>Your account</h2>
         <p>Create an account to save favourites, build a watchlist and continue watching. Manage everything from <a href="/profile" style="color:var(--brand-2)">My profile</a>.</p></div>
       <div class="panel" style="padding:20px"><h2>Contact</h2>

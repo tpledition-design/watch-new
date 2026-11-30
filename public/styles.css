@@ -194,6 +194,9 @@ img { display: block; max-width: 100%; }
 .source-links { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; padding: 10px 14px; background: var(--surface-2); border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .source-links a { color: var(--gold); font-weight: 700; text-decoration: none; }
 .source-links a:hover { text-decoration: underline; }
+
+.source-download { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 14px; background: rgba(212, 160, 23, .07); border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.source-download .btn { flex-shrink: 0; }
 .help-grid, .tool-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
 .help-grid .panel, .tool-grid .panel { margin-top: 0; }
 
