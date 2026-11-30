@@ -96,19 +96,25 @@ const go = (path) => {
 const siteHeader = (active = "") => `
 <header class="site-header"><div class="inner">
   <a class="nav-toggle" href="/categories" aria-label="Browse categories">☰</a>
-  <a class="brand" href="/">WATCH NEW<small>AGASOBANUYE NETWORK</small></a>
+  <a class="brand" href="/"><span class="brand-mark">▶</span><span class="brand-name">Watch New</span></a>
   <nav class="nav">
-    <a class="${active === "movies" ? "active" : ""}" href="/movies">Movies</a>
-    <a class="${active === "series" ? "active" : ""}" href="/series">Series</a>
-    <a class="${active === "categories" ? "active" : ""}" href="/categories">Categories</a>
-    <a class="${active === "library" ? "active" : ""}" href="/library">My library</a>
-    <a class="${active === "help" ? "active" : ""}" href="/help">Help</a>
-    <a class="${active === "about" ? "active" : ""}" href="/about">About</a>
+    <a class="${active === "home" ? "active" : ""}" href="/">Home</a>
+    <div class="nav-drop">
+      <a class="${active === "movies" ? "active" : ""}" href="/movies">Movies <i>▾</i></a>
+      <div class="nav-menu">${(S.public?.genres || []).slice(0, 10).map((g) => `<a href="/genre/${encodeURIComponent(g.id)}">${esc(g.name)}</a>`).join("") || `<a href="/movies">All movies</a>`}</div>
+    </div>
+    <div class="nav-drop">
+      <a class="${active === "series" ? "active" : ""}" href="/series">Series <i>▾</i></a>
+      <div class="nav-menu">${(S.public?.series || []).slice(0, 10).map((s) => `<a href="/series/${encodeURIComponent(s.slug)}">${esc(s.title)}</a>`).join("") || `<a href="/series">All series</a>`}</div>
+    </div>
+    <a class="${active === "library" ? "active" : ""}" href="/library">My List</a>
+    <a class="header-search ${active === "search" ? "active" : ""}" href="/search">⌕ <span>Search</span></a>
   </nav>
   <div class="header-actions">
-    <a class="header-search ${active === "search" ? "active" : ""}" href="/search">⌕ <span>Search</span></a>
-    <span class="locale">ENGLISH</span>
-    <a class="${active === "account" ? "active" : ""}" href="${S.user ? "/profile" : "/login"}">${S.user ? esc(S.user.name.split(" ")[0]) : "Sign in"}</a>
+    <button type="button" class="theme-toggle" data-act="theme" aria-label="Toggle light or dark theme">${document.documentElement.getAttribute("data-theme") === "light" ? "☀" : "☾"}</button>
+    ${S.user
+      ? `<a class="header-account" href="/profile">${esc(S.user.name.split(" ")[0])}</a>`
+      : `<a class="btn ghost small" href="/login">Login</a><a class="btn gold small" href="/register">Register</a>`}
   </div>
 </div></header>`;
 
@@ -237,15 +243,33 @@ const categoryTiles = (items, kind, countFn) => items.map((item) => {
   </a>`;
 }).join("");
 
-const cardRail = ({ title, items, more, id, card = movieCard, note = "" }) => {
+const cardRail = ({ title, items, more, id, card = movieCard, note = "", icon = "" }) => {
   if (!items.length) return "";
   return `<section class="rail-section" id="rail-${id}">
-    <div class="rail-head"><div><h2>${esc(title)}</h2>${note ? `<span class="rail-note">${esc(note)}</span>` : ""}</div>
-      <div class="rail-controls"><a href="${esc(more)}">More →</a>
+    <div class="rail-head"><div><h2>${icon ? `<span class="rail-icon">${icon}</span>` : ""}${esc(title)}</h2>${note ? `<span class="rail-note">${esc(note)}</span>` : ""}</div>
+      <div class="rail-controls"><a href="${esc(more)}">See All</a>
         <button type="button" class="rail-arrow" data-rail="${id}" data-rail-dir="-1" aria-label="Scroll ${esc(title)} left">‹</button>
         <button type="button" class="rail-arrow" data-rail="${id}" data-rail-dir="1" aria-label="Scroll ${esc(title)} right">›</button></div></div>
     <div class="rail-track" id="track-${id}">${items.map(card).join("")}</div>
   </section>`;
+};
+
+const continueCard = (h) => {
+  const movie = S.public.movies.find((m) => m.id === h.movieId);
+  const episode = h.episodeId ? S.public.episodes.find((e) => e.id === h.episodeId) : null;
+  const item = episode || movie;
+  if (!item) return "";
+  const label = episode ? `S${episode.seasonNumber || 1} · E${episode.episodeNumber || 1}` : "Movie";
+  const href = episode ? `/watch/episode/${episode.id}` : `/watch/${encodeURIComponent(movie.slug)}`;
+  const pct = Math.min(94, Math.max(10, ((Number(h.progressSeconds) || 0) / 5400) * 100));
+  return `<a class="card continue-card" href="${href}">
+    <div class="poster">${(item.posterUrl || item.backdropUrl) ? `<img src="${img(item.posterUrl || item.backdropUrl)}" alt="">` : ""}<span class="badge">${esc(label)}</span></div>
+    <div class="continue-body">
+      <h3>${esc(item.title || movie?.title || "")}</h3>
+      <div class="progress"><span style="width:${pct}%"></span></div>
+      <span class="resume">▶ Resume</span>
+    </div>
+  </a>`;
 };
 
 const heroSlide = (m, i) => {
@@ -254,11 +278,10 @@ const heroSlide = (m, i) => {
     <img class="hero-media" src="${img(m.backdropUrl || m.posterUrl)}" alt="" ${i === 0 ? "" : 'loading="lazy"'}>
     <div class="hero-shade"></div>
     <div class="hero-copy">
-      <div class="eyebrow">${i === 0 ? "Featured now" : "Coming up"}</div>
+      <span class="hero-badge">${esc(genreName(m.genreId))}</span>
       <h2>${esc(m.title)}</h2>
-      <div class="hero-meta"><span>${esc(m.releaseYear || "")}</span><span>${esc(genreName(m.genreId))}</span>${m.durationMinutes ? `<span>${esc(m.durationMinutes)} min</span>` : ""}</div>
       <p>${esc(m.description || "")}</p>
-      <div class="hero-actions">${source ? `<a class="btn gold" href="/watch/${encodeURIComponent(m.slug)}">▶ Watch</a>` : ""}${m.trailerUrl ? `<a class="btn ghost" href="/trailer/${encodeURIComponent(m.slug)}">▶ Trailer</a>` : ""}<a class="btn ghost" href="/movie/${encodeURIComponent(m.slug)}">Details</a></div>
+      <div class="hero-actions">${source ? `<a class="btn gold" href="/watch/${encodeURIComponent(m.slug)}">▶ Watch Now</a>` : ""}<a class="btn ghost" href="/movie/${encodeURIComponent(m.slug)}">More Info</a></div>
     </div>
   </article>`;
 };
@@ -317,15 +340,19 @@ function publicHome() {
     <div class="stats"><span><b>${fmt(d.movies.length)}</b>Movies</span><span><b>${fmt(d.series.length)}</b>Series</span><span><b>${fmt(d.episodes.length)}</b>Episodes</span></div>
   </div></section>`;
 
+  const history = (S.me?.history || [])
+    .filter((h) => d.movies.some((m) => m.id === h.movieId) || d.episodes.some((e) => e.id === h.episodeId))
+    .slice(0, 12);
+
   const content = `${hero}
   <div class="home-sections">
-    ${cardRail({ title: "Featured on WATCH NEW", items: slides, more: "#/movies", id: "featured", note: "Chosen from published movies" })}
-    ${cardRail({ title: "Popular movies", items: popular, more: "#/movies", id: "popular" })}
-    ${cardRail({ title: "Series to binge", items: d.series, more: "#/series", id: "series", card: seriesCard })}
+    ${cardRail({ title: "Trending Now", items: popular, more: "#/movies", id: "trending", icon: "🔥" })}
+    ${cardRail({ title: "Latest Movies", items: latest, more: "#/movies", id: "latest", icon: "🎬" })}
+    ${history.length ? cardRail({ title: "Continue Watching", items: history, more: "#/library", id: "continue", icon: "⏰", card: continueCard }) : ""}
+    ${cardRail({ title: "Series to binge", items: d.series, more: "#/series", id: "series", card: seriesCard, icon: "📺" })}
     ${genreRails.map(([name, items, more, id]) => cardRail({ title: `${name} movies`, items, more, id })).join("")}
     ${d.categories.length ? `<section class="rail-section"><div class="rail-head"><div><h2>Browse collections</h2><span class="rail-note">Curated from this database</span></div><a href="/categories">All categories →</a></div>
       <div class="category-grid">${categoryTiles(d.categories, "category", (c) => d.movies.filter((m) => m.categoryId === c.id).length)}</div></section>` : ""}
-    ${cardRail({ title: "Recently added", items: latest, more: "#/movies", id: "latest" })}
   </div>`;
 
   mount(siteHeader() + `<main class="home-main">${content}</main>` + footer(), () => {
@@ -1194,7 +1221,14 @@ document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-act]");
   if (!el) return;
   const act = el.dataset.act;
-  if (act === "logout") {
+  if (act === "theme") {
+    const root = document.documentElement;
+    const next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem("wn-theme", next); } catch { /* ignore */ }
+    const btn = document.querySelector(".theme-toggle");
+    if (btn) btn.textContent = next === "light" ? "☀" : "☾";
+  } else if (act === "logout") {
     await api("/api/logout", { method: "POST" }); S.user = null; S.admin = null; go(""); toast("Signed out.");
   } else if (act === "new") openForm(el.dataset.type);
   else if (act === "edit") openForm(el.dataset.type, el.dataset.id);
@@ -1267,6 +1301,7 @@ async function boot() {
   try {
     S.user = (await api("/api/session")).user;
     S.public = await api("/api/public");
+    S.me = S.user ? await api("/api/me") : null;
   } catch (err) {
     $app.innerHTML = `<main class="container"><div class="empty">Could not load data: ${esc(err.message)}</div></main>`;
     return;
