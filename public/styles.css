@@ -390,7 +390,7 @@ footer .small { font-size: 11px; }
 .mb-card h3 { margin: 9px 0 2px; font-size: 14px; line-height: 1.25; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mb-card p { margin: 0; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mb-score { position: absolute; top: 8px; right: 8px; z-index: 2; padding: 3px 7px; border-radius: 999px; background: rgba(8, 8, 8, .82); border: 1px solid var(--line-strong); color: var(--gold-bright); font-size: 10px; font-weight: 900; }
-.mb-rank { position: absolute; left: 5px; bottom: -8px; z-index: 2; font-size: 58px; font-weight: 950; line-height: 1; letter-spacing: -.08em; color: var(--gold-bright); -webkit-text-stroke: 2px #080808; text-shadow: 0 5px 16px rgba(0, 0, 0, .85); pointer-events: none; }
+.mb-rank { position: absolute; left: 7px; bottom: 5px; z-index: 2; font-size: 58px; font-weight: 950; line-height: 1; letter-spacing: -.08em; color: var(--gold-bright); -webkit-text-stroke: 2px #080808; text-shadow: 0 5px 16px rgba(0, 0, 0, .85); pointer-events: none; }
 .mb-play { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; opacity: 0; color: #080808; font-size: 20px; transition: opacity .2s; pointer-events: none; }
 .mb-play::before { content: ""; position: absolute; width: 44px; height: 44px; border-radius: 50%; background: var(--gold-bright); }
 .mb-play { text-indent: 2px; }
