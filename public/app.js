@@ -373,7 +373,7 @@ function publicMovie(slug) {
   const genre = d.genres.find((g) => g.id === m.genreId);
   const category = d.categories.find((c) => c.id === m.categoryId);
   const related = d.movies.filter((x) => x.id !== m.id && x.genreId === m.genreId).slice(0, 6);
-  const tags = [m.releaseYear, m.language, m.durationMinutes ? `${m.durationMinutes} min` : "", m.rating, genre?.name, category?.name].filter(Boolean);
+  const tags = [m.releaseYear, m.language, m.durationMinutes ? `${m.durationMinutes} min` : "", m.rating, m.translatorName ? `Translator: ${m.translatorName}` : "", genre?.name, category?.name].filter(Boolean);
   const content = `<section class="detail-hero">
     <img class="detail-backdrop" src="${img(m.backdropUrl || m.posterUrl)}" alt="">
     <div class="detail-shade"></div>
@@ -540,7 +540,7 @@ function publicWatch(slug) {
   const content = `<div class="section-head"><h1>${esc(m.title)}</h1><a href="/movie/${encodeURIComponent(m.slug)}">← Back to details</a></div>
     <div class="player-wrap">${playerBox(source, m.backdropUrl || m.posterUrl)}</div>
     <div class="panel" style="margin-top:18px;padding:18px">
-      <div class="tags">${[m.releaseYear, m.language, m.durationMinutes ? `${m.durationMinutes} min` : "", genre?.name].filter(Boolean).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
+      <div class="tags">${[m.releaseYear, m.language, m.durationMinutes ? `${m.durationMinutes} min` : "", m.translatorName ? `Translator: ${m.translatorName}` : "", genre?.name].filter(Boolean).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
       <p>${esc(m.description)}</p>
       <div class="actions">${S.user ? collectButton("favorite", "movie", m.id) + collectButton("watchlist", "movie", m.id) : `<a class="btn secondary small" href="/login">Sign in to save</a>`}</div>
     </div>`;
@@ -769,6 +769,7 @@ function adminMovies() {
     { label: "Image", render: (m) => `<img class="thumb" src="${img(m.posterUrl)}" alt="">` },
     { label: "Name", render: (m) => `<b>${esc(m.title)}</b><div class="meta">/${esc(m.slug || "")}</div>` },
     { label: "Year", render: (m) => esc(m.releaseYear || "") },
+    { label: "Translator", render: (m) => esc(m.translatorName || "") },
     { label: "Views", render: (m) => fmt(m.views) },
     { label: "Video", render: (m) => m.videoUrl ? `<span class="badge-status on">Available</span>` : `<span class="badge-status off">Missing</span>` },
     { label: "Slideshow", render: (m) => featuredBadge(m.featured) },
@@ -939,6 +940,7 @@ const FIELDS = {
     { k: "description", l: "Description", type: "textarea", full: true },
     { k: "releaseYear", l: "Year", type: "number" }, { k: "durationMinutes", l: "Minutes", type: "number" },
     { k: "language", l: "Language" }, { k: "rating", l: "Rating" },
+    { k: "translatorName", l: "Translator name", full: true, placeholder: "Name of the translator", hint: "Shown on the movie details and watch pages." },
     { k: "genreId", l: "Genre", type: "select", options: () => S.admin.genres.map((g) => [g.id, g.name]) },
     { k: "categoryId", l: "Category", type: "select", options: () => S.admin.categories.map((c) => [c.id, c.name]) },
     { k: "posterUrl", l: "Poster URL", type: "media", full: true },
