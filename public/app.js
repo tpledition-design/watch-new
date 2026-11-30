@@ -172,8 +172,10 @@ const downloadControl = (value, small = false) => {
   return `<a class="btn gold${size}" href="${esc(d.url)}" ${d.direct ? "download" : 'target="_blank" rel="noopener noreferrer"'}>⇩ Download</a>`;
 };
 
+const movieParts = (item) => (Array.isArray(item?.parts) ? item.parts : []).filter((p) => p && safeSourceUrl(p.videoUrl));
+
 const videoSource = (item) => {
-  const link = item.videoUrl || (item.driveFileId ? `https://drive.google.com/file/d/${encodeURIComponent(item.driveFileId)}/view` : "");
+  const link = item.videoUrl || movieParts(item)[0]?.videoUrl || (item.driveFileId ? `https://drive.google.com/file/d/${encodeURIComponent(item.driveFileId)}/view` : "");
   return resolveVideo(link);
 };
 
@@ -389,6 +391,7 @@ function publicMovie(slug) {
           ${m.trailerUrl ? `<a class="btn secondary" href="/trailer/${encodeURIComponent(m.slug)}">▶ Trailer</a>` : ""}
           ${S.user ? collectButton("favorite", "movie", m.id) + collectButton("watchlist", "movie", m.id) : `<a class="btn secondary small" href="/login">Sign in to save</a>`}
         </div>
+        ${movieParts(m).length ? `<div class="part-list"><b>Parts:</b> ${movieParts(m).map((p, i) => `<a href="/watch/${encodeURIComponent(m.slug)}?part=${i}">${esc(p.label || `Part ${i + 1}`)}</a>`).join(" · ")}</div>` : ""}
         <div class="detail-stats"><span><b>${fmt(m.views)}</b>views</span><span><b>${esc(m.releaseYear || "—")}</b>year</span><span><b>${esc(m.language || "—")}</b>language</span></div>
       </div>
     </div>
@@ -535,10 +538,15 @@ function publicWatch(slug) {
   const d = S.public;
   const m = d.movies.find((x) => x.slug === slug);
   if (!m) return mount(siteHeader() + `<main class="container"><div class="empty">Movie not found.</div></main>` + footer());
-  const source = videoSource(m);
+  const parts = movieParts(m);
+  const requested = new URLSearchParams(location.search).get("part");
+  const index = requested !== null && Number.isInteger(Number(requested)) && Number(requested) >= 0 && Number(requested) < parts.length ? Number(requested) : -1;
+  const activePart = index >= 0 ? parts[index] : null;
+  const source = activePart ? resolveVideo(activePart.videoUrl) : videoSource(m);
   const genre = d.genres.find((g) => g.id === m.genreId);
-  const content = `<div class="section-head"><h1>${esc(m.title)}</h1><a href="/movie/${encodeURIComponent(m.slug)}">← Back to details</a></div>
-    <div class="player-wrap">${playerBox(source, m.backdropUrl || m.posterUrl)}</div>
+  const partTabs = parts.length ? `<div class="part-tabs">${parts.map((p, i) => `<a class="btn ${i === (index >= 0 ? index : 0) ? "gold" : "ghost"} small" href="/watch/${encodeURIComponent(m.slug)}?part=${i}">${esc(p.label || `Part ${i + 1}`)}</a>`).join("")}</div>` : "";
+  const content = `<div class="section-head"><h1>${esc(m.title)}${activePart ? ` — ${esc(activePart.label || `Part ${index + 1}`)}` : ""}</h1><a href="/movie/${encodeURIComponent(m.slug)}">← Back to details</a></div>
+    ${partTabs}<div class="player-wrap">${playerBox(source, m.backdropUrl || m.posterUrl)}</div>
     <div class="panel" style="margin-top:18px;padding:18px">
       <div class="tags">${[m.releaseYear, m.language, m.durationMinutes ? `${m.durationMinutes} min` : "", m.translatorName ? `Translator: ${m.translatorName}` : "", genre?.name].filter(Boolean).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
       <p>${esc(m.description)}</p>
@@ -946,6 +954,7 @@ const FIELDS = {
     { k: "posterUrl", l: "Poster URL", type: "media", full: true },
     { k: "backdropUrl", l: "Backdrop URL", type: "media", full: true },
     { k: "videoUrl", l: "Movie link", full: true, placeholder: "Drive / YouTube / Vimeo / MEGA / direct MP4 link", hint: "Drive, YouTube, Vimeo and MEGA play inside the site. Paste the full MEGA link including its #key. MediaFire needs a direct .mp4." },
+    { k: "partsText", l: "Parts (A / B)", type: "textarea", full: true, placeholder: "Part A|https://mega.nz/file/ID#KEY\nPart B|https://drive.google.com/file/d/ID/view", hint: "For films split into parts. One part per line: Label|link. All parts appear together on the Watch page. Leave the main Movie link as Part A." },
     { k: "trailerUrl", l: "Trailer link", full: true, placeholder: "https://youtube.com/watch?v=... or direct MP4", hint: "Trailer opens inside WATCH NEW on its own page." },
     { k: "featured", l: "Featured", type: "checkbox" }, { k: "published", l: "Published", type: "checkbox" },
   ],
@@ -1089,11 +1098,13 @@ function openForm(type, id) {
   const collection = COLLECTION[type];
   const item = id ? S.admin[collection].find((x) => x.id === id) : {};
   if (!item) return toast("Not found.", true);
+  const formItem = { ...item };
+  if (type === "movie") formItem.partsText = movieParts(item).map((p) => `${p.label || ""}|${p.videoUrl}`).join("\n");
   const root = document.createElement("div");
   root.className = "modal-backdrop";
   root.id = "modalRoot";
   root.innerHTML = `<div class="modal"><div class="modal-head"><h2>${id ? "Edit" : "Add"} ${TITLES[type] || type}</h2><div class="spacer"></div><button class="close-x" data-act="close-modal">×</button></div>
-    <form id="editForm"><div class="modal-body"><div class="form-grid">${FIELDS[type].map((f) => fieldHTML(f, item)).join("")}</div></div>
+    <form id="editForm"><div class="modal-body"><div class="form-grid">${FIELDS[type].map((f) => fieldHTML(f, formItem)).join("")}</div></div>
     <div class="modal-foot"><button type="button" class="btn ghost" data-act="close-modal">Cancel</button><button type="submit" class="btn">Save</button></div></form></div>`;
   document.body.appendChild(root);
   bindMediaFields(root);
@@ -1109,7 +1120,17 @@ function openForm(type, id) {
       else if (f.type === "password") { if (input.value) record[f.k] = input.value; }
       else record[f.k] = input.value.trim();
     }
-    if (type === "movie" && !record.slug) record.slug = uniqueMovieSlug(record.title);
+    if (type === "movie") {
+      record.parts = (record.partsText || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line, i) => {
+        const split = line.indexOf("|");
+        const label = split >= 0 ? line.slice(0, split).trim() : "";
+        const url = (split >= 0 ? line.slice(split + 1) : line).trim();
+        return { label: label || `Part ${i + 1}`, videoUrl: url };
+      }).filter((p) => safeSourceUrl(p.videoUrl));
+      delete record.partsText;
+      if (!record.parts.length) delete record.parts;
+      if (!record.slug) record.slug = uniqueMovieSlug(record.title);
+    }
     try {
       await api("/api/admin/save", { method: "POST", body: { type, item: record } });
       root.remove(); S.admin = null; render(); toast("Saved successfully.");

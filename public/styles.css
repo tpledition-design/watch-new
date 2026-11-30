@@ -197,6 +197,11 @@ img { display: block; max-width: 100%; }
 
 .source-download { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 14px; background: rgba(212, 160, 23, .07); border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .source-download .btn { flex-shrink: 0; }
+
+.part-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.part-list { margin-top: 10px; font-size: 13px; color: var(--muted); }
+.part-list a { color: var(--gold); font-weight: 700; text-decoration: none; }
+.part-list a:hover { text-decoration: underline; }
 .help-grid, .tool-grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
 .help-grid .panel, .tool-grid .panel { margin-top: 0; }
 
