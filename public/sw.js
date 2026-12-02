@@ -1,5 +1,5 @@
 /* WATCH NEW app shell — never caches API responses or video content. */
-const CACHE = "watchnew-shell-v3";
+const CACHE = "watchnew-shell-v4";
 const SHELL = [
   "/", "/index.html", "/styles.css", "/app.js",
   "/manifest.webmanifest", "/placeholder.svg",
