@@ -23,7 +23,7 @@ const BLOB_TABLE = "watchnew_blobs";
 const ARRAY_COLLECTIONS = [
   "movies", "series", "seasons", "episodes", "genres", "categories",
   "images", "users", "sessions", "watchHistory", "favorites", "watchlist",
-  "emailTokens", "resetTokens",
+  "comments", "emailTokens", "resetTokens",
 ];
 const META_KEYS = ["seededAt", "source"];
 
@@ -105,7 +105,7 @@ if (!bcrypt) {
 const emptyDb = () => ({
   movies: [], series: [], seasons: [], episodes: [], genres: [], categories: [],
   images: [], users: [], sessions: [], watchHistory: [], favorites: [], watchlist: [],
-  emailTokens: [], resetTokens: [], settings: {}, seededAt: null, source: null,
+  comments: [], emailTokens: [], resetTokens: [], settings: {}, seededAt: null, source: null,
 });
 
 let db = emptyDb();
@@ -225,6 +225,20 @@ const publicUser = (user) => {
   return rest;
 };
 
+const commentView = (comment, viewer) => {
+  const author = db.users.find((user) => user.id === comment.userId);
+  return {
+    id: comment.id,
+    movieId: comment.movieId,
+    body: comment.body,
+    createdAt: comment.createdAt,
+    authorName: author?.name || "WATCH NEW viewer",
+    authorAvatar: author?.avatarUrl || null,
+    mine: Boolean(viewer && viewer.id === comment.userId),
+    canDelete: Boolean(viewer && (viewer.id === comment.userId || viewer.role === "ADMIN")),
+  };
+};
+
 const getCookies = (req) =>
   Object.fromEntries((req.headers.cookie || "").split(";").filter(Boolean).map((part) => {
     const [key, ...rest] = part.trim().split("=");
@@ -312,7 +326,8 @@ const serveStatic = (req, res, pathname) => {
 
 const server = http.createServer(async (req, res) => {
   try {
-    const { pathname } = new URL(req.url, `http://${req.headers.host || HOST}`);
+    const requestUrl = new URL(req.url, `http://${req.headers.host || HOST}`);
+    const { pathname } = requestUrl;
 
     if (pathname === "/api/health") return send(res, 200, { status: "ok", app: "Watch New", storage: driver ? (driver.kind === "libsql" ? "turso" : "postgres") : "json", time: new Date().toISOString() });
 
@@ -395,6 +410,46 @@ const server = http.createServer(async (req, res) => {
       if (progressSeconds !== undefined) row.progressSeconds = Number(progressSeconds) || 0;
       row.watchedAt = new Date().toISOString();
       await save("watchHistory");
+      return send(res, 200, { ok: true });
+    }
+
+    if (pathname === "/api/comments" && req.method === "GET") {
+      const movieId = String(requestUrl.searchParams.get("movieId") || "").trim();
+      if (!movieId) return send(res, 400, { error: "A movie is required." });
+      const viewer = sessionUser(req);
+      const comments = db.comments
+        .filter((comment) => comment.movieId === movieId)
+        .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+        .map((comment) => commentView(comment, viewer));
+      return send(res, 200, { comments });
+    }
+
+    if (pathname === "/api/comments" && req.method === "POST") {
+      const user = sessionUser(req);
+      if (!user) return send(res, 401, { error: "Sign in to comment." });
+      const { movieId, body } = await readBody(req);
+      const movie = db.movies.find((item) => item.id === movieId && item.published !== false);
+      if (!movie) return send(res, 404, { error: "Movie not found." });
+      const text = String(body || "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim();
+      if (text.length < 2) return send(res, 400, { error: "Write at least 2 characters." });
+      if (text.length > 1000) return send(res, 400, { error: "Comments are limited to 1,000 characters." });
+      const recent = db.comments.find((comment) => comment.userId === user.id && comment.movieId === movieId && Date.now() - new Date(comment.createdAt).getTime() < 10000);
+      if (recent) return send(res, 429, { error: "Please wait a few seconds before commenting again." });
+      const comment = { id: crypto.randomUUID(), movieId, userId: user.id, body: text, createdAt: new Date().toISOString() };
+      db.comments.unshift(comment);
+      await save("comments");
+      return send(res, 200, { ok: true, comment: commentView(comment, user) });
+    }
+
+    if (pathname === "/api/comments" && req.method === "DELETE") {
+      const user = sessionUser(req);
+      if (!user) return send(res, 401, { error: "Sign in required." });
+      const { id } = await readBody(req);
+      const comment = db.comments.find((item) => item.id === id);
+      if (!comment) return send(res, 404, { error: "Comment not found." });
+      if (comment.userId !== user.id && user.role !== "ADMIN") return send(res, 403, { error: "You can only delete your own comment." });
+      db.comments = db.comments.filter((item) => item.id !== id);
+      await save("comments");
       return send(res, 200, { ok: true });
     }
 

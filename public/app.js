@@ -297,6 +297,92 @@ const playerBox = (source, poster) => {
 const collectButton = (kind, type, id) =>
   `<button class="btn secondary small" data-act="collect" data-kind="${kind}" data-type="${type}" data-id="${esc(id)}">${kind === "favorite" ? "♡ Favourite" : "＋ Watchlist"}</button>`;
 
+const commentDate = (value) => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString("en", { year: "numeric", month: "short", day: "numeric" });
+};
+
+const commentItem = (comment) => `<article class="comment-item">
+  <div class="comment-avatar">${comment.authorAvatar ? `<img src="${img(comment.authorAvatar)}" alt="">` : esc(String(comment.authorName || "W").slice(0, 1).toUpperCase())}</div>
+  <div class="comment-copy">
+    <div class="comment-meta"><b>${esc(comment.authorName)}</b><span>${esc(commentDate(comment.createdAt))}</span></div>
+    <p>${esc(comment.body).replaceAll("\n", "<br>")}</p>
+    ${comment.canDelete ? `<button class="comment-delete" type="button" data-delete-comment="${esc(comment.id)}">Delete</button>` : ""}
+  </div>
+</article>`;
+
+const commentsSection = (movieId) => `<section class="panel comments-section" id="commentsSection" data-movie-id="${esc(movieId)}">
+  <div class="comments-head"><div><h2>Comments</h2><p class="meta" id="commentCount">Loading comments…</p></div></div>
+  <div class="comment-list" id="commentList"></div>
+  <div id="commentComposer"></div>
+</section>`;
+
+async function initComments(movieId) {
+  const section = document.getElementById("commentsSection");
+  if (!section) return;
+  const list = document.getElementById("commentList");
+  const composer = document.getElementById("commentComposer");
+  const count = document.getElementById("commentCount");
+
+  const render = (comments) => {
+    count.textContent = `${comments.length} comment${comments.length === 1 ? "" : "s"}`;
+    list.innerHTML = comments.length ? comments.map(commentItem).join("") : `<div class="comment-empty">No comments yet. Be the first to comment.</div>`;
+    composer.innerHTML = S.user
+      ? `<form class="comment-form" id="commentForm">
+          <label for="commentBody">Add a comment</label>
+          <textarea id="commentBody" maxlength="1000" rows="3" placeholder="Share your thoughts about this movie..." required></textarea>
+          <div class="comment-form-actions"><span class="meta">Signed in as ${esc(S.user.name)}</span><button class="btn gold small" type="submit">Post comment</button></div>
+        </form>`
+      : `<div class="comment-signin"><span>Sign in to join the conversation.</span><a class="btn secondary small" href="/login">Sign in</a></div>`;
+    const form = document.getElementById("commentForm");
+    form?.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const textarea = document.getElementById("commentBody");
+      const button = form.querySelector('button[type="submit"]');
+      const body = textarea.value.trim();
+      if (body.length < 2) return toast("Write at least 2 characters.", true);
+      button.disabled = true;
+      button.textContent = "Posting…";
+      try {
+        await api("/api/comments", { method: "POST", body: { movieId, body } });
+        await load();
+        toast("Comment posted.");
+      } catch (error) {
+        toast(error.message, true);
+        button.disabled = false;
+        button.textContent = "Post comment";
+      }
+    });
+  };
+
+  const load = async () => {
+    try {
+      const data = await api(`/api/comments?movieId=${encodeURIComponent(movieId)}`);
+      render(data.comments || []);
+    } catch {
+      count.textContent = "Comments unavailable";
+      list.innerHTML = `<div class="comment-empty">Could not load comments right now.</div>`;
+    }
+  };
+
+  list.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-delete-comment]");
+    if (!button || !confirm("Delete this comment?")) return;
+    button.disabled = true;
+    try {
+      await api("/api/comments", { method: "DELETE", body: { id: button.dataset.deleteComment } });
+      await load();
+      toast("Comment deleted.");
+    } catch (error) {
+      toast(error.message, true);
+      button.disabled = false;
+    }
+  });
+
+  await load();
+}
+
 const genreName = (id) => S.public?.genres.find((g) => g.id === id)?.name || "Movie";
 const featuredMovies = () => S.public.movies.filter((m) => m.featured === true && m.published !== false);
 
@@ -588,8 +674,9 @@ function publicMovie(slug) {
       </div>
     </div>
   </section>
+  ${commentsSection(m.id)}
   ${related.length ? `<section class="rail-section"><div class="rail-head"><div><h2>Similar movies</h2><span class="rail-note">More from ${esc(genre?.name || "this collection")}</span></div><a href="/movies">More →</a></div><div class="rail-track">${related.map(movieCard).join("")}</div></section>` : ""}`;
-  mount(siteHeader("movies") + `<main class="container">${content}</main>` + footer());
+  mount(siteHeader("movies") + `<main class="container">${content}</main>` + footer(), () => initComments(m.id));
   api("/api/view", { method: "POST", body: { id: m.id } }).catch(() => {});
 }
 
@@ -743,8 +830,9 @@ function publicWatch(slug) {
       <div class="tags">${[m.releaseYear, m.language, m.durationMinutes ? `${m.durationMinutes} min` : "", m.translatorName ? `Translator: ${m.translatorName}` : "", genre?.name].filter(Boolean).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
       <p>${esc(m.description)}</p>
       <div class="actions">${S.user ? collectButton("favorite", "movie", m.id) + collectButton("watchlist", "movie", m.id) : `<a class="btn secondary small" href="/login">Sign in to save</a>`}</div>
-    </div>`;
-  mount(siteHeader("movies") + `<main class="container">${content}</main>` + footer());
+    </div>
+    ${commentsSection(m.id)}`;
+  mount(siteHeader("movies") + `<main class="container">${content}</main>` + footer(), () => initComments(m.id));
   api("/api/view", { method: "POST", body: { id: m.id } }).catch(() => {});
   if (S.user) api("/api/history", { method: "POST", body: { movieId: m.id } }).catch(() => {});
 }
