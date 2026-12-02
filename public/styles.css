@@ -398,7 +398,8 @@ footer .small { font-size: 11px; }
 
 .mb-hero { max-width: none; width: 100%; height: clamp(480px, 58vw, 680px); margin-top: 0; }
 .mb-hero-label { position: absolute; top: 24px; left: max(28px, 6vw); z-index: 7; padding: 7px 14px; border: 1px solid var(--line-strong); border-radius: 999px; background: rgba(8, 8, 8, .78); color: var(--gold-bright); font-size: 10px; font-weight: 900; letter-spacing: .2em; }
-.mb-hero .hero-shade { background: linear-gradient(90deg, rgba(8, 8, 8, .96) 0%, rgba(8, 8, 8, .68) 48%, rgba(8, 8, 8, .12) 100%), linear-gradient(0deg, rgba(8, 8, 8, .98) 0%, rgba(8, 8, 8, .36) 45%, rgba(8, 8, 8, .25) 100%); }
+.mb-hero .hero-media { filter: brightness(1.42) contrast(1.08) saturate(1.12); }
+.mb-hero .hero-shade { background: linear-gradient(0deg, rgba(8, 8, 8, .88) 0%, rgba(8, 8, 8, .44) 30%, rgba(8, 8, 8, .07) 56%, transparent 76%), linear-gradient(90deg, rgba(8, 8, 8, .8) 0%, rgba(8, 8, 8, .34) 38%, transparent 64%); }
 .mb-hero .hero-copy { bottom: 86px; }
 .mb-hero .hero-copy h2 { font-size: clamp(40px, 5.6vw, 74px); text-shadow: 0 4px 26px rgba(0, 0, 0, .6); }
 .mb-hero .hero-copy p { font-size: 16px; }
@@ -445,6 +446,7 @@ footer .small { font-size: 11px; }
   .mb-section-title h2 { font-size: 20px; }
   .mb-card { flex-basis: 134px; }
   .mb-hero-label { left: 18px; top: 16px; }
+  .mb-hero .hero-shade { background: linear-gradient(0deg, rgba(8, 8, 8, .9) 0%, rgba(8, 8, 8, .5) 38%, rgba(8, 8, 8, .08) 66%, transparent 88%); }
 }
 
 @media (max-width: 560px) {
