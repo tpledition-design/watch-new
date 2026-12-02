@@ -5,6 +5,41 @@ const S = { public: null, admin: null, user: null, query: "", page: {}, mediaTar
 const esc = (v) => String(v ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const img = (url) => (url && (url.startsWith("/") || /^https?:\/\//.test(url)) ? url : "/placeholder.svg");
 
+const THEME_KEY = "watchnew-theme";
+const MOON_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></svg>`;
+const SUN_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>`;
+const readThemeChoice = () => { try { return localStorage.getItem(THEME_KEY); } catch { return null; } };
+const storeThemeChoice = (value) => { try { localStorage.setItem(THEME_KEY, value); } catch { /* storage unavailable */ } };
+const siteTheme = () => {
+  const mode = S.public?.settings?.themeMode;
+  return mode === "light" || mode === "auto" ? mode : "dark";
+};
+const themeToggleEnabled = () => {
+  const value = S.public?.settings?.themeToggle;
+  return value !== false && value !== "false";
+};
+const isLightMode = () => {
+  const choice = readThemeChoice();
+  if (themeToggleEnabled() && (choice === "light" || choice === "dark")) return choice === "light";
+  const mode = siteTheme();
+  return mode === "light" || (mode === "auto" && window.matchMedia("(prefers-color-scheme: light)").matches);
+};
+const applyTheme = () => {
+  const light = isLightMode();
+  document.documentElement.dataset.theme = light ? "light" : "dark";
+  const label = light ? "Switch to night mode" : "Switch to day mode";
+  const icon = light ? SUN_ICON : MOON_ICON;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", light ? "#f4f2ec" : "#080808");
+  document.querySelectorAll("[data-act='theme']").forEach((button) => {
+    button.innerHTML = `${icon}<span class="theme-label">${light ? "Day" : "Night"}</span>`;
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  });
+};
+const themeToggleButton = () => themeToggleEnabled()
+  ? `<button type="button" class="theme-toggle" data-act="theme" aria-label="Switch theme" title="Day / night mode"></button>`
+  : "";
+
 const CONTACT_FACEBOOK = "https://www.facebook.com/profile.php?id=61596909996789";
 const CONTACT_WHATSAPP_DISPLAY = "0793551215";
 const CONTACT_WHATSAPP_URL = "https://wa.me/250793551215";
@@ -185,6 +220,7 @@ const siteHeader = (active = "") => `
   <div class="header-actions">
     <a class="header-search ${active === "search" ? "active" : ""}" href="/search">⌕ <span>Search</span></a>
     <span class="locale">ENGLISH</span>
+    ${themeToggleButton()}
     <a class="${active === "account" ? "active" : ""}" href="${S.user ? "/profile" : "/login"}">${S.user ? esc(S.user.name.split(" ")[0]) : "Sign in"}</a>
   </div>
 </div></header>`;
@@ -1000,7 +1036,7 @@ function adminShell(page, title, body) {
       <button class="btn ghost small logout" data-act="logout">↪ Sign out</button>
     </aside>
     <div class="admin-main"><div class="topbar"><h1>${esc(title)}</h1><div class="spacer"></div>
-      <div class="topbar-actions">${page !== "dashboard" ? `<a class="btn ghost small" href="/admin">⌂ Dashboard</a>` : ""}<a class="btn secondary small" href="/">View site</a></div>
+      <div class="topbar-actions">${themeToggleButton()}${page !== "dashboard" ? `<a class="btn ghost small" href="/admin">⌂ Dashboard</a>` : ""}<a class="btn secondary small" href="/">View site</a></div>
       <span class="meta">${esc(S.user?.name || "")}</span><div class="avatar">${esc((S.user?.name || "A")[0].toUpperCase())}</div></div>
       <div class="admin-body">${body}</div></div></div>`;
 }
@@ -1167,6 +1203,15 @@ function adminSettings() {
     <form id="settingsForm" style="padding:20px"><div class="form-grid">
       <div class="field"><label>Site name</label><input name="siteName" value="${esc(settings.siteName || "")}"></div>
       <div class="field"><label>Email</label><input name="contactEmail" value="${esc(settings.contactEmail || "")}"></div>
+      <div class="field"><label>Theme mode</label><select name="themeMode">
+        <option value="dark" ${settings.themeMode !== "light" && settings.themeMode !== "auto" ? "selected" : ""}>Night (dark)</option>
+        <option value="light" ${settings.themeMode === "light" ? "selected" : ""}>Day (light)</option>
+        <option value="auto" ${settings.themeMode === "auto" ? "selected" : ""}>Auto (follow device)</option>
+      </select><div class="field-hint">Default look for visitors. Choices saved on each device take priority.</div></div>
+      <div class="field"><label>Theme button</label><select name="themeToggle">
+        <option value="true" ${settings.themeToggle !== false && settings.themeToggle !== "false" ? "selected" : ""}>Enabled — visitors can switch</option>
+        <option value="false" ${settings.themeToggle === false || settings.themeToggle === "false" ? "selected" : ""}>Disabled — force site default</option>
+      </select><div class="field-hint">Show the day/night button in the site header and admin bar.</div></div>
       <div class="field full"><label>Description</label><textarea name="siteDescription">${esc(settings.siteDescription || "")}</textarea></div>
       <div class="field full"><label>Announcement</label><textarea name="announcement">${esc(settings.announcement || "")}</textarea></div>
     </div><div style="margin-top:18px"><button class="btn" type="submit">Save settings</button></div></form></div>`;
@@ -1175,8 +1220,9 @@ function adminSettings() {
       e.preventDefault();
       const form = e.currentTarget;
       try {
-        for (const key of ["siteName", "contactEmail", "siteDescription", "announcement"]) {
-          await api("/api/admin/save", { method: "POST", body: { type: "setting", item: { key, value: form[key].value } } });
+        for (const key of ["siteName", "contactEmail", "themeMode", "themeToggle", "siteDescription", "announcement"]) {
+          const value = key === "themeToggle" ? form[key].value === "true" : form[key].value;
+          await api("/api/admin/save", { method: "POST", body: { type: "setting", item: { key, value } } });
         }
         S.admin = null; S.public = await api("/api/public"); render(); toast("Settings saved.");
       } catch (err) { toast(err.message, true); }
@@ -1457,6 +1503,11 @@ document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-act]");
   if (!el) return;
   const act = el.dataset.act;
+  if (act === "theme") {
+    storeThemeChoice(isLightMode() ? "dark" : "light");
+    applyTheme();
+    return;
+  }
   if (act === "logout") {
     await api("/api/logout", { method: "POST" }); S.user = null; S.admin = null; go(""); toast("Signed out.");
   } else if (act === "new") openForm(el.dataset.type);
@@ -1518,14 +1569,20 @@ document.addEventListener("click", async (e) => {
 });
 
 async function render() {
+  applyTheme();
   const parts = route();
   applySeo(parts);
-  if (parts[0] === "admin") return renderAdmin(parts.slice(1));
-  return renderPublic(parts);
+  if (parts[0] === "admin") await renderAdmin(parts.slice(1));
+  else renderPublic(parts);
+  applyTheme();
 }
 
 window.addEventListener("hashchange", render);
 window.addEventListener("popstate", render);
+window.matchMedia?.("(prefers-color-scheme: light)").addEventListener?.("change", () => {
+  const choice = readThemeChoice();
+  if (siteTheme() === "auto" && choice !== "light" && choice !== "dark") applyTheme();
+});
 
 async function boot() {
   try {
