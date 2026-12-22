@@ -4,7 +4,7 @@
   functions = "netlify/functions"
 
 [build.environment]
-  NODE_VERSION = "20"
+  NODE_VERSION = "22"
   # Omit only non-sensitive configuration keys from Netlify Secrets Scanning
   # to avoid false positives. Real credentials (DATABASE_URL, DIRECT_URL,
   # SESSION_SECRET, TURSO_AUTH_TOKEN, TURSO_DATABASE_URL) remain scanned.
