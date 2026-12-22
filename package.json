@@ -5,7 +5,11 @@
   "type": "module",
   "description": "WATCH NEW streaming platform",
   "scripts": {
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "dev": "node server.mjs",
+    "build": "node scripts/netlify-build.mjs",
+    "check": "node --check app.mjs && node --check server.mjs && node --check netlify/functions/api.mjs && node --check scripts/netlify-build.mjs && node --check scripts/migrate-uploads.mjs",
+    "migrate:uploads": "node scripts/migrate-uploads.mjs"
   },
   "engines": {
     "node": ">=20"
