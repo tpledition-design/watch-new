@@ -1,0 +1,43 @@
+// Prisma PostgreSQL schema for the existing WATCH NEW shared database.
+//
+// Connection configuration:
+// - DATABASE_URL: Prisma-compatible pooled PostgreSQL URL used at runtime
+//   (postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require).
+//   For PgBouncer/pooled connections, append ?pgbouncer=true&sslmode=require.
+// - DIRECT_URL: optional direct (non-pooled) PostgreSQL URL for Prisma migrations
+//   when using a pooler. Uncomment directUrl below and set DIRECT_URL to use it.
+//
+// SAFETY: app.mjs creates these tables non-destructively with CREATE TABLE IF NOT EXISTS
+// and manages all reads/writes through node-postgres / libSQL. This schema is for
+// Prisma introspection/inspection only. Do NOT run `prisma migrate dev` or
+// `prisma db push` against production — they can overwrite existing data.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  // directUrl = env("DIRECT_URL")
+}
+
+model WatchNewAppData {
+  collection String @map("collection")
+  id         String @map("id")
+  position   Int    @default(0) @map("position")
+  data       Json   @map("data")
+
+  @@id([collection, id])
+  @@map("watchnew_app_data")
+}
+
+model WatchNewBlob {
+  id        String @id @map("id")
+  fileName  String @map("file_name")
+  mimeType  String @map("mime_type")
+  data      Bytes  @map("data")
+  createdAt String @map("created_at")
+
+  @@map("watchnew_blobs")
+}

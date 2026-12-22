@@ -13,8 +13,10 @@ Move WATCH NEW hosting from Render to Netlify (free plan) with minimal risk and 
 - `netlify.toml` — build/publish/functions/redirects config.
 - `netlify/functions/api.mjs` — serverless adapter for existing API/SEO endpoints.
 - `app.mjs` — shared app handler (used by local server and Netlify function).
-- `scripts/netlify-build.mjs` — build validation.
-- `.env.example`, local `.env` template, deployment docs.
+- `scripts/netlify-build.mjs`, `scripts/validate-env.mjs`, `scripts/test-env.mjs` — build/env validation and tests.
+- `prisma/schema.prisma` — inspection-only Prisma PostgreSQL schema for existing tables.
+- `SECRETS_SCAN_OMIT_KEYS` in `netlify.toml` — non-sensitive false-positive omissions only (scanning stays enabled).
+- `.env.example`, local `.env` (Git-ignored), deployment docs.
 
 ### Preserved
 - Frontend UI in `public/` (including the new cinematic redesign).
@@ -29,7 +31,8 @@ The original app used a long-running Node HTTP server (`server.mjs`). Netlify Fu
 This means:
 - **Code is portable**.
 - **Local disk is not persistent on Netlify**.
-- Use a shared DB (`DATABASE_URL` Postgres or Turso) for persistent app data in production.
+- Use a shared DB (`DATABASE_URL` Prisma-compatible Postgres or Turso) for persistent app data in production. Missing production DB credentials now fail with a clear error instead of falling back to `data/db.json`.
+- `scripts/validate-env.mjs` validates all environment variables before build; `.env` remains local-only and excluded from Git.
 - Use external object storage for new media uploads in production.
 
 ## Data migration / preservation plan
@@ -59,6 +62,6 @@ This means:
 ## Manual actions required (cannot be fully automated without credentials/UI)
 
 - Connect GitHub repo to Netlify in Netlify UI (or provide Netlify auth token/CLI access).
-- Add production env vars in Netlify UI (especially `DATABASE_URL` / `SESSION_SECRET` / `PUBLIC_URL`).
+- Add production env vars manually in Netlify UI (especially `DATABASE_URL`, `SESSION_SECRET`, `PUBLIC_URL`; optional `DIRECT_URL`/Turso vars).
 - Run `npm run migrate:uploads` against the production shared DB so existing `/api/uploads/*` media resolves on Netlify.
 - Confirm the live Netlify URL and run final smoke tests.

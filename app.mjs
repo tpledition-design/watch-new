@@ -39,9 +39,19 @@ const ARRAY_COLLECTIONS = [
 ];
 const META_KEYS = ["seededAt", "source"];
 
+const isProduction = Boolean(process.env.NETLIFY) || process.env.NODE_ENV === "production";
+const PRODUCTION_DB_ERROR = "Production database credentials are missing. Set DATABASE_URL (PostgreSQL, Prisma-compatible postgresql://user:password@host:5432/db?sslmode=require) or TURSO_DATABASE_URL + TURSO_AUTH_TOKEN in Netlify environment variables. Refusing to fall back to local JSON storage (data/db.json).";
+
 let driver = null;
 const tursoUrl = process.env.TURSO_DATABASE_URL ||
   (String(process.env.DATABASE_URL || "").startsWith("libsql://") ? process.env.DATABASE_URL : null);
+
+if (String(process.env.DATABASE_URL || "").startsWith("prisma+postgres://")) {
+  throw new Error("DATABASE_URL uses a Prisma Accelerate URL (prisma+postgres://), which is not supported by the node-postgres driver. Use a standard postgresql://...?sslmode=require connection string.");
+}
+if (isProduction && !tursoUrl && !process.env.DATABASE_URL) {
+  throw new Error(PRODUCTION_DB_ERROR);
+}
 
 if (tursoUrl) {
   const { createClient } = await import("@libsql/client");
@@ -165,9 +175,7 @@ const writeData = async (collections = []) => {
 
 const save = async (collections = []) => {
   if (!driver) {
-    if (process.env.NETLIFY) {
-      throw new Error("Netlify requires a shared database (DATABASE_URL or TURSO_DATABASE_URL) for writes. Configure it in Netlify site environment variables.");
-    }
+    if (isProduction) throw new Error(PRODUCTION_DB_ERROR);
     const tmp = `${DB_FILE}.tmp`;
     writeFileSync(tmp, JSON.stringify(db, null, 2));
     renameSync(tmp, DB_FILE);
@@ -177,8 +185,9 @@ const save = async (collections = []) => {
 };
 
 export const initData = async () => {
-  try { mkdirSync(UPLOADS, { recursive: true }); } catch { /* read-only function bundle */ }
   if (!driver) {
+    if (isProduction) throw new Error(PRODUCTION_DB_ERROR);
+    try { mkdirSync(UPLOADS, { recursive: true }); } catch { /* read-only local cache */ }
     if (!existsSync(DB_FILE)) {
       throw new Error("Database missing. Run: node seed.mjs <backup-directory> or set DATABASE_URL.");
     }
@@ -553,6 +562,7 @@ export const handleRequest = async (req, res) => {
           [id, storedName, mimeType, bytes, new Date().toISOString()]
         ));
       } else {
+        if (isProduction) return send(res, 503, { error: PRODUCTION_DB_ERROR });
         try { mkdirSync(UPLOADS, { recursive: true }); writeFileSync(path.join(UPLOADS, storedName), bytes); } catch (e) { if (!driver) throw e; console.warn("Local upload cache write skipped:", e.message); }
       }
       const image = { id, mimeType, fileName: storedName, createdAt: new Date().toISOString(), originalName: fileName || "upload" };

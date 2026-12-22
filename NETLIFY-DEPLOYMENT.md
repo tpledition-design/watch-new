@@ -1,17 +1,17 @@
 # WATCH NEW — Netlify Deployment (Free Plan)
 
-This project is prepared to deploy on **Netlify** while preserving the existing WATCH NEW frontend, data model, and API behavior.
+This project is deployed on **Netlify** while preserving the existing WATCH NEW frontend, data model, API behavior, and all existing environment variables.
 
 ## What was adapted
 
-- Existing frontend remains in `public/` (no redesign/rebuild).
+- Existing frontend remains in `public/` (cinematic redesign preserved).
 - Existing Node server logic was refactored into `app.mjs` (request handler) and a thin local runner `server.mjs`.
 - Netlify Functions wrapper: `netlify/functions/api.mjs`.
-- Netlify config: `netlify.toml`.
-- SPA routing is handled by Netlify redirects to `index.html`.
-- `/api/*`, `/robots.txt`, and `/sitemap.xml` are routed to the Netlify Function.
+- Netlify config: `netlify.toml` (build/publish/functions/redirects/Secrets Scanning omit keys).
+- Prisma-compatible PostgreSQL schema (inspection only): `prisma/schema.prisma`.
+- Environment validation: `scripts/validate-env.mjs` (runs automatically during `npm run build`).
 
-## Netlify settings
+## Netlify build settings
 
 - **Repository:** `tpledition-design/watch-new`
 - **Branch:** `main`
@@ -19,80 +19,93 @@ This project is prepared to deploy on **Netlify** while preserving the existing 
 - **Publish directory:** `public`
 - **Functions directory:** `netlify/functions` (from `netlify.toml`)
 
-## Required Netlify environment variables
+## Environment variables (mirrors local `.env`)
 
-Set these in Netlify UI: **Site configuration → Environment variables**.
+`.env` stays local and is excluded from Git (`.gitignore`). `.env.example` contains **no real credentials**. All values below must be entered manually in **Netlify UI → Site configuration → Environment variables**; none are invented or committed here.
 
-### Required for production
+| Key | Local `.env` purpose | Netlify production |
+|---|---|---|
+| `NODE_ENV` | `development` | `production` (set by Netlify) |
+| `HOST` | local bind address (`127.0.0.1`) | ignored by serverless runtime |
+| `PORT` | local port (`3000`) | ignored by serverless runtime |
+| `PUBLIC_URL` | local URL for robots/sitemap | **set manually**: `https://<your-site>.netlify.app` (or custom domain) |
+| `SITE_URL` | optional legacy URL fallback | optional (leave blank) |
+| `DATABASE_URL` | blank = local `data/db.json` | **required manually**: Prisma-compatible PostgreSQL URL |
+| `DIRECT_URL` | optional direct DB URL | optional: direct (non-pooled) URL for Prisma migrations |
+| `DATABASE_SSL` | `true` | `true` (set `false` only for local non-SSL DB) |
+| `TURSO_DATABASE_URL` | optional Turso alternative | optional: use INSTEAD of `DATABASE_URL` |
+| `TURSO_AUTH_TOKEN` | optional Turso token | required if using `TURSO_DATABASE_URL` |
+| `SESSION_SECRET` | blank locally | **required manually**: long random value (32+ chars) |
+| `UPLOAD_DIR` | local upload/cache folder | local-only; ignored in production |
 
-- `NODE_ENV=production`
-- `PUBLIC_URL=https://<your-netlify-site>.netlify.app` (or your custom domain)
-- `SESSION_SECRET=<long-random-secret>`
-- `DATABASE_URL=<shared Postgres connection string>` **recommended for persistence**
+### Must be configured manually in Netlify (no credentials invented)
 
-### Database options (choose one)
+1. `DATABASE_URL` — `postgresql://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require` (shared PostgreSQL; e.g. existing Render/Supabase/Neon Postgres). For a pooler (PgBouncer/Supabase transaction pooler), include `?pgbouncer=true&sslmode=require` and set `DIRECT_URL` to the direct connection.
+2. `SESSION_SECRET` — generate a long random secret locally and paste into Netlify UI.
+3. `PUBLIC_URL` — final Netlify site URL.
+4. Optional: `DIRECT_URL`, `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN` (only if choosing Turso instead of PostgreSQL), `SECRETS_SCAN_OMIT_KEYS`.
 
-**Option A (recommended): External/shared PostgreSQL** (Supabase/Neon/existing Render Postgres/external Postgres)
-- `DATABASE_URL=...`
-- `DIRECT_URL=...` (optional; only if your provider gives a direct URL)
-- `DATABASE_SSL=true` (set `false` only for local/non-SSL DB)
+### PostgreSQL / Prisma notes
 
-**Option B: Turso/libSQL** (only if intentionally used)
-- `TURSO_DATABASE_URL=libsql://...`
-- `TURSO_AUTH_TOKEN=...`
+- `prisma/schema.prisma` maps the two existing tables (`watchnew_app_data`, `watchnew_blobs`) to Prisma models using `env("DATABASE_URL")` (and optional `directUrl = env("DIRECT_URL")` for poolers).
+- Use a **standard PostgreSQL URL** (`postgresql://` / `postgres://`). `prisma+postgres://` (Prisma Accelerate) URLs are rejected with a clear error because the app uses `node-postgres`.
+- Do **not** run `prisma migrate dev` or `prisma db push` against production. The app creates its tables non-destructively with `CREATE TABLE IF NOT EXISTS`; existing movies, images, users, sessions, and settings must not be overwritten.
 
-### Optional
-- `SITE_URL=` (legacy fallback; `PUBLIC_URL` preferred)
-- `UPLOAD_DIR=uploads` (local cache only; not persistent on Netlify)
+### Missing production database credentials
 
-## Important persistence warning (Netlify)
+When `NETLIFY=true` or `NODE_ENV=production`, `scripts/validate-env.mjs` (build) and `app.mjs` (runtime) fail with a clear error instead of silently loading `data/db.json`:
 
-Netlify Functions are serverless and **do not provide persistent local disk**.
-The app supports local JSON fallback (`data/db.json`) for local/dev use, but on Netlify you must use a **shared external database** (`DATABASE_URL` or Turso) for all writes; otherwise admin mutations return an explicit configuration error instead of silently losing data.
+> `Production database credentials are missing. Set DATABASE_URL (...) or TURSO_DATABASE_URL + TURSO_AUTH_TOKEN in Netlify environment variables. Refusing to fall back to local JSON storage (data/db.json).`
 
-The existing uploaded media files (`data/uploads/`, ~59 MB) are **not** bundled into the Netlify Function (function bundles have a 50 MB limit). The app already supports storing upload bytes in the shared database `watchnew_blobs` table and serving them through `/api/uploads/<id>`. Before going live:
+Local development (`NODE_ENV=development`, no `NETLIFY`) continues to work with `data/db.json`.
 
-1. Set `DATABASE_URL` (or `TURSO_DATABASE_URL` + `TURSO_AUTH_TOKEN`) locally to the same shared DB used by Netlify.
-2. Run `npm run migrate:uploads` once to copy the 35 existing upload files into `watchnew_blobs` (`INSERT ... ON CONFLICT DO NOTHING`; non-destructive).
-3. Verify `/api/uploads/<id>` returns the expected images on the live Netlify site.
+### Netlify Secrets Scanning (no global disable)
 
-All new admin uploads are then written to and served from the shared database automatically. No external object storage is required.
+`netlify.toml` sets `SECRETS_SCAN_OMIT_KEYS` to omit **only non-sensitive configuration keys** that can cause false positives:
 
-## Deploy steps (Netlify UI)
-
-1. Push code to GitHub `main`.
-2. In Netlify: **Add new site → Import an existing project → GitHub**.
-3. Select `tpledition-design/watch-new`.
-4. Confirm build settings:
-   - Build command: `npm run build`
-   - Publish directory: `public`
-5. Add environment variables (above).
-6. Deploy.
-7. Open the site and test `/api/health`.
-
-## Local run (unchanged)
-
-```bat
-npm install
-npm start
+```
+NODE_ENV,HOST,PORT,PUBLIC_URL,SITE_URL,DATABASE_SSL,UPLOAD_DIR
 ```
 
-or `start.bat`.
+Secrets Scanning remains **enabled globally**. Sensitive keys (`DATABASE_URL`, `DIRECT_URL`, `SESSION_SECRET`, `TURSO_AUTH_TOKEN`, `TURSO_DATABASE_URL`) are deliberately **not** omitted, and `scripts/validate-env.mjs` rejects any omit list that includes them.
 
-## Post-deploy verification checklist
+If Netlify flags a non-sensitive key when saving it in the UI, first save `SECRETS_SCAN_OMIT_KEYS` with the same non-sensitive list in **Site configuration → Environment variables**, then save the key (UI-level scanning happens before `netlify.toml` is read). Never set `SECRETS_SCAN_ENABLED=false`.
 
-- `/` loads homepage
-- `/movies`, `/series`, `/watch/:slug` routes load (SPA refresh works)
-- `/api/health` returns `{ status: "ok" }`
-- `/api/public` returns movies/series/settings
-- Login works (`/api/login`)
-- Admin login and dashboard work
-- Movie details/playback links work
-- Existing `/api/uploads/*` images load
-- Mobile layout works
+## Persistent uploads in production
+
+Netlify functions have no persistent local disk. In production, all uploads are written to and served from the shared database `watchnew_blobs` table (`BYTEA`/`BLOB`), never from `/tmp` or `UPLOAD_DIR`:
+
+1. Set `DATABASE_URL` (or Turso) locally to the **same shared DB** used by Netlify.
+2. Run `npm run migrate:uploads` once to copy the 35 existing `data/uploads/*` files (~59 MB) into `watchnew_blobs` (`INSERT ... ON CONFLICT DO NOTHING`, non-destructive, safe to re-run).
+3. Verify `/api/uploads/<id>` on the live site.
+
+`UPLOAD_DIR` is only a local dev cache setting and is ignored in production.
+
+## Validation, tests, and build
+
+```bat
+npm run validate:env
+npm run check
+npm test
+npm run build
+```
+
+- `validate:env` checks types/URLs, Prisma-compatible DB URL format, required production secrets, conflicting DB backends, and Secrets Scanning omit-list safety (prints key names/status only, never values).
+- `check` runs JS syntax checks for all modules.
+- `test` runs environment validation cases + the Netlify Function adapter smoke test.
+- `build` validates environment variables before the Netlify build check.
+
+## Deploy steps
+
+1. Push code to GitHub `main` (only safe config files; no `.env` or secrets).
+2. In Netlify: **Add new site → Import an existing project → GitHub → `tpledition-design/watch-new`**.
+3. Confirm build settings above (read from `netlify.toml`).
+4. Add the required environment variables manually in Netlify UI.
+5. Deploy, then run `npm run migrate:uploads` against the shared DB.
+6. Verify `/api/health`, `/api/public`, `/robots.txt`, `/sitemap.xml`, `/api/uploads/<id>`, `/admin`, and SPA routes.
 
 ## Safety notes
 
-- Do **not** commit `.env`.
-- Do **not** run destructive DB operations.
-- Keep Render DB/data untouched until Netlify is verified.
+- Never commit `.env` or real secrets.
+- Never run destructive DB migrations or delete existing data.
+- Keep the existing Render service/DB intact until Netlify is fully verified.
