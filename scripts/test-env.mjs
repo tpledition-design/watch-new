@@ -60,6 +60,17 @@ const checks = [
     expectOk: true,
   },
   {
+    name: "build chain succeeds without a live DB connection",
+    env: {
+      NODE_ENV: "production", NETLIFY: "true",
+      DATABASE_URL: "postgresql://USER:PASSWORD@example.invalid:5432/watchnew?sslmode=require",
+      SESSION_SECRET: "dummy-test-session-secret-0123456789",
+      PUBLIC_URL: "https://example.invalid",
+    },
+    expectOk: true,
+    code: "import('./scripts/validate-env.mjs').then(() => import('./scripts/netlify-build.mjs'))",
+  },
+  {
     name: "Secrets Scanning omit list cannot include sensitive keys",
     env: {
       NODE_ENV: "production", NETLIFY: "true",

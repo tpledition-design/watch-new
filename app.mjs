@@ -107,7 +107,17 @@ const withTransaction = async (fn) => {
       client.release();
     }
   }
-  return fn(query);
+  const tx = await driver.client.transaction();
+  try {
+    const result = await fn((sql, params = []) =>
+      tx.execute({ sql: normalizeSql(sql), args: normalizeArgs(params) })
+        .then((r) => ({ rows: r.rows, rowCount: r.rows.length })));
+    await tx.commit();
+    return result;
+  } catch (error) {
+    try { await tx.rollback(); } catch { /* keep original error */ }
+    throw error;
+  }
 };
 
 import bcrypt from "bcryptjs";
@@ -154,21 +164,35 @@ const writeData = async (collections = []) => {
   }
   const names = (Array.isArray(collections) && collections.length ? collections : Array.isArray(collections) ? [] : [collections]);
   const targets = names.length ? names : [...ARRAY_COLLECTIONS, "settings", "meta"];
-  const insert = "INSERT INTO " + DATA_TABLE + " (collection, id, position, data) VALUES ($1, $2, $3, $4)";
+  // Upsert rows individually and delete only stale IDs so concurrent serverless
+  // instances cannot wipe out each other's newly written records.
+  const upsert = "INSERT INTO " + DATA_TABLE + " (collection, id, position, data) VALUES ($1, $2, $3, $4) " +
+    "ON CONFLICT (collection, id) DO UPDATE SET position = EXCLUDED.position, data = EXCLUDED.data";
   await withTransaction(async (run) => {
     for (const name of targets) {
-      await run("DELETE FROM " + DATA_TABLE + " WHERE collection = $1", [name]);
+      const rows = [];
       if (name === "settings") {
-        await run(insert, [name, "__settings__", 0, JSON.stringify(db.settings || {})]);
+        rows.push(["__settings__", 0, JSON.stringify(db.settings || {})]);
       } else if (name === "meta") {
         for (const key of META_KEYS) {
-          if (db[key] !== undefined) await run(insert, [name, key, 0, JSON.stringify(db[key])]);
+          if (db[key] !== undefined) rows.push([key, 0, JSON.stringify(db[key])]);
         }
       } else if (ARRAY_COLLECTIONS.includes(name)) {
         for (const [index, row] of (db[name] || []).entries()) {
-          await run(insert, [name, row.id || `${name}-${index}`, index, JSON.stringify(row)]);
+          rows.push([row.id || `${name}-${index}`, index, JSON.stringify(row)]);
         }
+      } else continue;
+      for (const [id, position, data] of rows) {
+        await run(upsert, [name, id, position, data]);
       }
+      const keepIds = rows.map(([id]) => id);
+      let deleteSql = "DELETE FROM " + DATA_TABLE + " WHERE collection = $1";
+      const params = [name];
+      if (keepIds.length) {
+        deleteSql += " AND id NOT IN (" + keepIds.map((_, i) => "$" + (i + 2)).join(", ") + ")";
+        params.push(...keepIds);
+      }
+      await run(deleteSql, params);
     }
   });
 };
@@ -254,7 +278,9 @@ const commentView = (comment, viewer) => {
 const getCookies = (req) =>
   Object.fromEntries((req.headers.cookie || "").split(";").filter(Boolean).map((part) => {
     const [key, ...rest] = part.trim().split("=");
-    return [key, decodeURIComponent(rest.join("="))];
+    let value = rest.join("=");
+    try { value = decodeURIComponent(value); } catch { /* keep raw value */ }
+    return [key, value];
   }));
 
 const sessionUser = (req) => {
@@ -285,7 +311,7 @@ const createSession = async (user, res) => {
   await save("sessions");
   res.writeHead(200, {
     "content-type": "application/json; charset=utf-8",
-    "set-cookie": `watchnew_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${30 * 86400}`,
+    "set-cookie": `watchnew_session=${token}; Path=/; HttpOnly; SameSite=Lax${isProduction ? "; Secure" : ""}; Max-Age=${30 * 86400}`,
   });
   res.end(JSON.stringify({ user: publicUser(user) }));
 };
@@ -325,7 +351,9 @@ const mime = {
 };
 
 const serveStatic = (req, res, pathname) => {
-  let rel = decodeURIComponent(pathname === "/" ? "/index.html" : pathname);
+  let rel;
+  try { rel = decodeURIComponent(pathname === "/" ? "/index.html" : pathname); }
+  catch { return send(res, 400, { error: "Bad request." }); }
   const file = path.join(PUBLIC, path.normalize(rel).replace(/^([/\\]|\.\.[/\\])+/, ""));
   if (!file.startsWith(PUBLIC)) return send(res, 403, { error: "Forbidden." });
   let target = existsSync(file) && !file.endsWith(path.sep) ? file : path.join(PUBLIC, "index.html");
@@ -479,7 +507,7 @@ export const handleRequest = async (req, res) => {
       const token = getCookies(req).watchnew_session;
       db.sessions = db.sessions.filter((s) => s.token !== token);
       await save("sessions");
-      res.writeHead(200, { "content-type": "application/json; charset=utf-8", "set-cookie": "watchnew_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" });
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8", "set-cookie": `watchnew_session=; Path=/; HttpOnly; SameSite=Lax${isProduction ? "; Secure" : ""}; Max-Age=0` });
       return res.end(JSON.stringify({ ok: true }));
     }
 
@@ -646,6 +674,7 @@ export const handleRequest = async (req, res) => {
           console.error("Blob lookup failed, trying local file:", error.message);
         }
       }
+      if (isProduction && driver) return send(res, 404, { error: "Image not found." });
       const name = path.basename(image.fileName || "");
       const file = UPLOAD_FALLBACKS.map((dir) => path.join(dir, name)).find((p) => existsSync(p));
       if (!file) return send(res, 404, { error: "Image not found." });
@@ -689,7 +718,8 @@ export const handleRequest = async (req, res) => {
     return serveStatic(req, res, pathname);
   } catch (error) {
     console.error(error);
-    if (!res.headersSent) send(res, 500, { error: error.message || "Server error." });
+    // Never expose database connection strings or internal errors to clients in production.
+    if (!res.headersSent) send(res, 500, { error: isProduction ? "Server error." : (error.message || "Server error.") });
   }
 };
 

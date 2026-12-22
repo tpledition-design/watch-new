@@ -10,6 +10,8 @@ This project is deployed on **Netlify** while preserving the existing WATCH NEW 
 - Netlify config: `netlify.toml` (build/publish/functions/redirects/Secrets Scanning omit keys).
 - Prisma-compatible PostgreSQL schema (inspection only): `prisma/schema.prisma`.
 - Environment validation: `scripts/validate-env.mjs` (runs automatically during `npm run build`).
+- Static Prisma/PostgreSQL audit: `scripts/check-prisma.mjs` (`npm run prisma:check`, also part of `npm test`).
+- PWA assets: `public/icons/icon-192.png` and `public/icons/icon-512.png` (validated during build).
 
 ## Netlify build settings
 
@@ -47,8 +49,9 @@ This project is deployed on **Netlify** while preserving the existing WATCH NEW 
 
 ### PostgreSQL / Prisma notes
 
-- `prisma/schema.prisma` maps the two existing tables (`watchnew_app_data`, `watchnew_blobs`) to Prisma models using `env("DATABASE_URL")` (and optional `directUrl = env("DIRECT_URL")` for poolers).
+- `prisma/schema.prisma` maps the two existing tables (`watchnew_app_data`, `watchnew_blobs`) to Prisma models using `env("DATABASE_URL")` (and optional `directUrl = env("DIRECT_URL")` for poolers). It is **inspection-only**: no Prisma Client generation or Prisma migration is needed to build or run WATCH NEW (the runtime uses `pg` / `@libsql/client`). `npm run prisma:check` statically verifies schema/table/env parity without connecting to a database.
 - Use a **standard PostgreSQL URL** (`postgresql://` / `postgres://`). `prisma+postgres://` (Prisma Accelerate) URLs are rejected with a clear error because the app uses `node-postgres`.
+- `npm run build` validates env-var syntax and static assets; it **does not connect to the database**. Only runtime requests connect, and production requires valid shared-DB credentials.
 - Do **not** run `prisma migrate dev` or `prisma db push` against production. The app creates its tables non-destructively with `CREATE TABLE IF NOT EXISTS`; existing movies, images, users, sessions, and settings must not be overwritten.
 
 ### Missing production database credentials
@@ -85,6 +88,7 @@ Netlify functions have no persistent local disk. In production, all uploads are 
 
 ```bat
 npm run validate:env
+npm run prisma:check
 npm run check
 npm test
 npm run build

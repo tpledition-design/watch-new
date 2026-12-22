@@ -9,8 +9,9 @@
     "dev": "node server.mjs",
     "build": "node scripts/validate-env.mjs && node scripts/netlify-build.mjs",
     "validate:env": "node scripts/validate-env.mjs",
-    "check": "node --check app.mjs && node --check server.mjs && node --check netlify/functions/api.mjs && node --check scripts/netlify-build.mjs && node --check scripts/migrate-uploads.mjs && node --check scripts/validate-env.mjs",
-    "test": "node scripts/test-env.mjs && node scripts/test-function.mjs",
+    "prisma:check": "node scripts/check-prisma.mjs",
+    "check": "node --check app.mjs && node --check server.mjs && node --check netlify/functions/api.mjs && node --check scripts/netlify-build.mjs && node --check scripts/migrate-uploads.mjs && node --check scripts/validate-env.mjs && node --check scripts/check-prisma.mjs",
+    "test": "node scripts/test-env.mjs && node scripts/test-function.mjs && npm run prisma:check",
     "migrate:uploads": "node scripts/migrate-uploads.mjs"
   },
   "engines": {

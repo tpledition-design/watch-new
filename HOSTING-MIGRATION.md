@@ -33,7 +33,8 @@ This means:
 - **Local disk is not persistent on Netlify**.
 - Use a shared DB (`DATABASE_URL` Prisma-compatible Postgres or Turso) for persistent app data in production. Missing production DB credentials now fail with a clear error instead of falling back to `data/db.json`.
 - `scripts/validate-env.mjs` validates all environment variables before build; `.env` remains local-only and excluded from Git.
-- Use external object storage for new media uploads in production.
+- New media uploads are stored in the shared DB `watchnew_blobs` table (persistent on Netlify; no temporary filesystem).
+- Build (`npm run build`) validates config and static assets only; it never opens a database connection. Prisma Client generation is not required (`prisma/schema.prisma` is inspection-only).
 
 ## Data migration / preservation plan
 

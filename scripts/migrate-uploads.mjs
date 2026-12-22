@@ -78,7 +78,7 @@ for (const image of db.images || []) {
   const bytes = readFileSync(file);
   try {
     const res = await query(
-      "INSERT INTO watchnew_blobs (id, file_name, mime_type, data, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING",
+      "INSERT INTO watchnew_blobs (id, file_name, mime_type, data, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING RETURNING id",
       [image.id, fileName, image.mimeType || "application/octet-stream", bytes, image.createdAt || new Date().toISOString()]
     );
     if (res.rowCount) inserted++; else existing++;
