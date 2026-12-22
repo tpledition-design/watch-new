@@ -1,6 +1,6 @@
 /* Watch New — public site + professional admin (vanilla JS SPA). */
 const $app = document.getElementById("app");
-const S = { public: null, admin: null, user: null, query: "", page: {}, mediaTarget: null, slideTimer: null };
+const S = { public: null, admin: null, user: null, library: null, query: "", page: {}, mediaTarget: null, slideTimer: null };
 
 const esc = (v) => String(v ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const img = (url) => (url && (url.startsWith("/") || /^https?:\/\//.test(url)) ? url : "/placeholder.svg");
@@ -29,7 +29,7 @@ const applyTheme = () => {
   document.documentElement.dataset.theme = light ? "light" : "dark";
   const label = light ? "Switch to night mode" : "Switch to day mode";
   const icon = light ? SUN_ICON : MOON_ICON;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", light ? "#f4f2ec" : "#080808");
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", light ? "#f4f2ec" : "#07080a");
   document.querySelectorAll("[data-act='theme']").forEach((button) => {
     button.innerHTML = `${icon}<span class="theme-label">${light ? "Day" : "Night"}</span>`;
     button.setAttribute("aria-label", label);
@@ -165,7 +165,60 @@ const applySeo = (parts = []) => {
   setMeta('meta[name="twitter:title"]', title);
   setMeta('meta[name="twitter:description"]', description);
   setMeta('meta[name="twitter:image"]', absoluteAsset(image));
+
+  let canonical = document.head.querySelector('link[rel="canonical"]');
+  if (!canonical) {
+    canonical = document.createElement("link");
+    canonical.rel = "canonical";
+    document.head.appendChild(canonical);
+  }
+  canonical.href = `${location.origin}${location.pathname.replace(/\/$/, "") || "/"}`;
+
+  document.head.querySelector('script[data-jsonld="watchnew"]')?.remove();
+  let structured = null;
+  if (head === "movie" && d) {
+    const m = d.movies.find((x) => x.slug === slug);
+    if (m) structured = {
+      "@context": "https://schema.org", "@type": "Movie", name: m.title,
+      description: plainText(m.description).slice(0, 300) || undefined,
+      image: absoluteAsset(m.backdropUrl || m.posterUrl),
+      datePublished: m.releaseYear ? String(m.releaseYear) : undefined,
+      duration: m.durationMinutes ? `PT${Number(m.durationMinutes)}M` : undefined,
+      aggregateRating: Number(m.rating) > 0 ? { "@type": "AggregateRating", ratingValue: String(m.rating), bestRating: "10" } : undefined,
+    };
+  } else if (head === "series" && d) {
+    const s = d.series.find((x) => x.slug === slug);
+    if (s) structured = {
+      "@context": "https://schema.org", "@type": "TVSeries", name: s.title,
+      description: plainText(s.description).slice(0, 300) || undefined,
+      image: absoluteAsset(s.backdropUrl || s.posterUrl),
+      datePublished: s.releaseYear ? String(s.releaseYear) : undefined,
+    };
+  }
+  if (structured) {
+    const script = document.createElement("script");
+    script.type = "application/ld+json";
+    script.dataset.jsonld = "watchnew";
+    script.textContent = JSON.stringify(structured);
+    document.head.appendChild(script);
+  }
 };
+
+const LOADER_MIN_MS = 420;
+let loaderShownAt = 0;
+function showLoader() {
+  const loader = document.getElementById("cinematicLoader");
+  if (!loader) return;
+  loader.hidden = false;
+  loader.classList.remove("is-hidden");
+  loaderShownAt = Date.now();
+}
+function hideLoader() {
+  const loader = document.getElementById("cinematicLoader");
+  if (!loader) return;
+  const wait = Math.max(0, LOADER_MIN_MS - (Date.now() - loaderShownAt));
+  setTimeout(() => loader.classList.add("is-hidden"), wait);
+}
 
 let toastTimer;
 function toast(message, isError = false) {
@@ -188,6 +241,8 @@ const mount = (html, after) => {
   $app.innerHTML = html;
   window.scrollTo({ top: 0, behavior: "instant" });
   if (after) after();
+  bindPlayers();
+  hideLoader();
 };
 
 const route = () => {
@@ -201,44 +256,112 @@ const go = (path) => {
   const clean = path.replace(/^\//, "");
   const url = clean ? "/" + clean : "/";
   if (location.pathname + location.search !== url) history.pushState({}, "", url);
+  document.body.classList.remove("sidebar-open");
+  document.querySelectorAll(".notification-wrap.open").forEach((node) => node.classList.remove("open"));
+  showLoader();
   render();
 };
 
 /* ------------------------------ Public site ------------------------------ */
-const siteHeader = (active = "") => `
-<header class="site-header"><div class="inner">
-  <a class="nav-toggle" href="/categories" aria-label="Browse categories">☰</a>
-  <a class="brand" href="/">WATCH NEW<small>AGASOBANUYE NETWORK</small></a>
-  <nav class="nav">
-    <a class="${active === "movies" ? "active" : ""}" href="/movies">Movies</a>
-    <a class="${active === "series" ? "active" : ""}" href="/series">Series</a>
-    <a class="${active === "categories" ? "active" : ""}" href="/categories">Categories</a>
-    <a class="${active === "library" ? "active" : ""}" href="/library">My library</a>
-    <a class="${active === "help" ? "active" : ""}" href="/help">Help</a>
-    <a class="${active === "about" ? "active" : ""}" href="/about">About</a>
-  </nav>
-  <div class="header-actions">
-    <a class="header-search ${active === "search" ? "active" : ""}" href="/search">⌕ <span>Search</span></a>
-    <span class="locale">ENGLISH</span>
-    ${themeToggleButton()}
-    <a class="${active === "account" ? "active" : ""}" href="${S.user ? "/profile" : "/login"}">${S.user ? esc(S.user.name.split(" ")[0]) : "Sign in"}</a>
-  </div>
-</div></header>`;
+const ICONS = {
+  home: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.8 12 3l9 7.8V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>`,
+  explore: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2.1 4.9-4.9 2.1 2.1-4.9z"/></svg>`,
+  movies: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></svg>`,
+  tv: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M8 3l4 2 4-2"/></svg>`,
+  series: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="M7 9h6M7 13h6M19 8v9"/></svg>`,
+  animations: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9"/><path d="M12 7a5 5 0 1 0 5 5"/><path d="M21 3v5h-5"/></svg>`,
+  favorites: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-9.3A4.2 4.2 0 0 1 12 8a4.2 4.2 0 0 1 7 2.7C19 15.6 12 20 12 20z"/></svg>`,
+  history: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
+  profile: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4.5 20a7.5 7.5 0 0 1 15 0"/></svg>`,
+  search: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>`,
+  bell: `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg>`,
+};
+const icon = (name, className = "") => `<span class="icon ${className}">${ICONS[name] || ""}</span>`;
+
+const sidebarItems = [
+  ["home", "Home", "/", "home"],
+  ["explore", "Explore", "/categories", "explore"],
+  ["movies", "Movies", "/movies", "movies"],
+  ["tv", "TV Shows", "/tv-shows", "tv"],
+  ["series", "Series", "/series", "series"],
+  ["animations", "Animations", "/animations", "animations"],
+  ["favorites", "Favorites", "/favorites", "favorites"],
+  ["history", "History", "/history", "history"],
+  ["profile", "Profile", "/profile", "profile"],
+];
+const activeSidebar = (active) => {
+  if (!active || active === "home") return "home";
+  return ({
+    library: "favorites", account: "profile", categories: "explore", search: "explore", about: "explore", help: "explore",
+  })[active] || active;
+};
+
+const sidebarNav = (active = "") => `<aside class="app-sidebar" aria-label="Main navigation">
+  <a class="sidebar-brand" href="/" aria-label="WATCH NEW home"><span>WN</span><small>WATCH<br>NEW</small></a>
+  <nav>${sidebarItems.map(([key, label, href, glyph]) => `
+    <a class="${active === key ? "active" : ""}" href="${href}" title="${label}">${icon(glyph)}<span>${label}</span></a>`).join("")}</nav>
+  <div class="sidebar-foot"><span>CINEMA</span><span>REIMAGINED</span></div>
+</aside>`;
+
+const siteHeader = (active = "") => {
+  const key = activeSidebar(active);
+  const announcement = String(S.public?.settings?.announcement || "").trim();
+  const profileHref = S.user ? "/profile" : "/login";
+  return `${sidebarNav(key)}<div class="site-shell">
+  <header class="topbar">
+    <button class="topbar-toggle" type="button" data-act="sidebar-toggle" aria-label="Open navigation">${icon("home")}</button>
+    <a class="brand" href="/">WATCH NEW<small>AGASOBANUYE NETWORK</small></a>
+    <nav class="top-nav" aria-label="Primary">
+      <a class="${key === "movies" ? "active" : ""}" href="/movies">Movies</a>
+      <a class="${key === "tv" ? "active" : ""}" href="/tv-shows">TV Shows</a>
+      <a class="${key === "series" ? "active" : ""}" href="/series">Series</a>
+      <a class="${key === "animations" ? "active" : ""}" href="/animations">Animations</a>
+    </nav>
+    <div class="top-actions">
+      <a class="top-icon ${key === "explore" ? "active" : ""}" href="/search" aria-label="Search" title="Search">${icon("search")}</a>
+      <div class="notification-wrap">
+        <button class="top-icon" type="button" data-act="notifications" aria-label="Notifications" title="Notifications">${icon("bell")}${announcement ? '<i></i>' : ""}</button>
+        <div class="notification-popover"><div class="eyebrow">From WATCH NEW</div><p>${esc(announcement || "You are all caught up. New releases will appear here when announced.")}</p><a href="/help">Visit help centre →</a></div>
+      </div>
+      ${themeToggleButton()}
+      <a class="profile-chip ${key === "profile" ? "active" : ""}" href="${profileHref}"><span class="avatar">${esc((S.user?.name || "G")[0].toUpperCase())}</span><span>${S.user ? esc(S.user.name.split(" ")[0]) : "Sign in"}</span></a>
+    </div>
+  </header>`;
+};
 
 const footer = () => `<footer>
   <div class="footer-brand">WATCH NEW <span>AGASOBANUYE NETWORK</span></div>
   <p>New version of AGASOBANUYE NEW. Movies and series are shown from this site's own database.</p>
   <p class="footer-contact">Contact us: ${contactLinks()}</p>
   <p class="small">Videos play from authorized Google Drive or MEGA links only.</p>
-</footer>`;
+</footer></div>`;
 
-const movieCard = (m) => `<a class="card poster-card" href="/movie/${encodeURIComponent(m.slug)}">
-  <div class="poster"><img src="${img(m.posterUrl)}" alt="${esc(m.title)}" loading="lazy"><span class="badge">${esc(m.releaseYear || "")}</span></div>
-  <div class="body"><h3>${esc(m.title)}</h3><div class="meta">${esc(m.language || "Kinyarwanda")} · ${fmt(m.views)} views</div></div></a>`;
+const isSaved = (kind, type, id) => {
+  const rows = kind === "watchlist" ? S.library?.watchlist : S.library?.favorites;
+  return Boolean(rows?.some((row) => (type === "series" ? row.seriesId === id : row.movieId === id)));
+};
 
-const seriesCard = (s) => `<a class="card poster-card" href="/series/${encodeURIComponent(s.slug)}">
-  <div class="poster"><img src="${img(s.posterUrl)}" alt="${esc(s.title)}" loading="lazy"><span class="badge">SERIES</span></div>
-  <div class="body"><h3>${esc(s.title)}</h3><div class="meta">${esc(s.releaseYear || "")}</div></div></a>`;
+const movieCard = (m) => `<article class="card poster-card">
+  <a class="card-link" href="/movie/${encodeURIComponent(m.slug)}" aria-label="${esc(m.title)}">
+    <div class="poster"><img src="${img(m.posterUrl)}" alt="${esc(m.title)}" loading="lazy" decoding="async"><span class="badge">${esc(m.releaseYear || "")}</span>${scoreOf(m) ? `<span class="rating">★ ${esc(scoreOf(m))}</span>` : ""}</div>
+    <div class="body"><h3>${esc(m.title)}</h3><div class="meta">${esc(genreName(m.genreId))} · ${fmt(m.views)} views</div></div>
+  </a>
+  <div class="card-actions">
+    <a class="round-btn" href="/watch/${encodeURIComponent(m.slug)}" aria-label="Watch ${esc(m.title)}" title="Watch now">▶</a>
+    <button class="round-btn ${isSaved("favorite", "movie", m.id) ? "saved" : ""}" type="button" data-act="collect" data-kind="favorite" data-type="movie" data-id="${esc(m.id)}" aria-label="Add ${esc(m.title)} to favourites" title="Favourite">♡</button>
+  </div>
+</article>`;
+
+const seriesCard = (s) => `<article class="card poster-card">
+  <a class="card-link" href="/series/${encodeURIComponent(s.slug)}" aria-label="${esc(s.title)}">
+    <div class="poster"><img src="${img(s.posterUrl)}" alt="${esc(s.title)}" loading="lazy" decoding="async"><span class="badge">SERIES</span></div>
+    <div class="body"><h3>${esc(s.title)}</h3><div class="meta">${esc(s.releaseYear || "")} · ${S.public?.seasons.filter((x) => x.seriesId === s.id).length || 0} seasons</div></div>
+  </a>
+  <div class="card-actions">
+    <a class="round-btn" href="/series/${encodeURIComponent(s.slug)}" aria-label="Open ${esc(s.title)}" title="Open series">▶</a>
+    <button class="round-btn ${isSaved("favorite", "series", s.id) ? "saved" : ""}" type="button" data-act="collect" data-kind="favorite" data-type="series" data-id="${esc(s.id)}" aria-label="Add ${esc(s.title)} to favourites" title="Favourite">♡</button>
+  </div>
+</article>`;
 
 const safeSourceUrl = (value) => {
   const url = String(value || "").trim();
@@ -316,13 +439,14 @@ const videoSource = (item) => {
   return resolveVideo(link);
 };
 
-const playerBox = (source, poster) => {
+const playerBox = (source, poster, subtitleUrl = "") => {
   if (!source) return `<div class="empty">No video link is available for this title yet.</div>`;
   let player;
   if (source.mode === "embed") {
-    player = `<iframe class="player-frame" src="${esc(source.url)}" title="Video player" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture; fullscreen"></iframe>`;
+    player = `<iframe class="player-frame" data-player-frame src="${esc(source.url)}" title="Video player" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture; fullscreen"></iframe>`;
   } else if (source.mode === "video") {
-    player = `<video class="player-frame" controls playsinline poster="${img(poster)}" src="${esc(source.url)}"></video>`;
+    const subtitle = safeSourceUrl(subtitleUrl);
+    player = `<video class="player-frame" data-player-frame controls playsinline poster="${img(poster)}" src="${esc(source.url)}">${subtitle ? `<track kind="subtitles" src="${esc(subtitle)}" srclang="en" label="Subtitles" default>` : ""}</video>`;
   } else {
     player = `<div class="source-player"><div class="source-player-inner"><h2>Ready to watch</h2>
       <p>This provider keeps playback on its own website.</p>
@@ -333,8 +457,20 @@ const playerBox = (source, poster) => {
     : "";
   const d = resolveDownload(source.original);
   const downloadBar = d ? `<div class="source-download"><span>${esc(d.note)}</span>${downloadControl(source.original, true)}</div>` : "";
-  return `${player}<div class="source-links"><span>${esc(source.note)}</span>${links}</div>${downloadBar}`;
+  return `<div class="player-shell"><div class="player-loading"><span class="film-spinner"></span><small>Preparing your stream…</small></div>${player}</div><div class="source-links"><span>${esc(source.note)}</span>${links}</div>${downloadBar}`;
 };
+
+function bindPlayers() {
+  document.querySelectorAll(".player-shell").forEach((shell) => {
+    const frame = shell.querySelector("[data-player-frame]");
+    if (!frame) { shell.classList.add("is-ready"); return; }
+    const ready = () => shell.classList.add("is-ready");
+    frame.addEventListener("loadeddata", ready, { once: true });
+    frame.addEventListener("canplay", ready, { once: true });
+    frame.addEventListener("load", ready, { once: true });
+    setTimeout(ready, 5000);
+  });
+}
 
 const collectButton = (kind, type, id) =>
   `<button class="btn secondary small" data-act="collect" data-kind="${kind}" data-type="${type}" data-id="${esc(id)}">${kind === "favorite" ? "♡ Favourite" : "＋ Watchlist"}</button>`;
@@ -451,14 +587,19 @@ const cardRail = ({ title, items, more, id, card = movieCard, note = "" }) => {
 const heroSlide = (m, i) => {
   const source = videoSource(m);
   return `<article class="hero-slide ${i === 0 ? "is-active" : ""}" data-index="${i}" aria-hidden="${i === 0 ? "false" : "true"}">
-    <img class="hero-media" src="${img(m.backdropUrl || m.posterUrl)}" alt="" ${i === 0 ? "" : 'loading="lazy"'}>
+    <img class="hero-media" src="${img(m.backdropUrl || m.posterUrl)}" alt="" ${i === 0 ? "" : 'loading="lazy"'} decoding="async">
     <div class="hero-shade"></div>
+    <div class="hero-featured"><span>✦</span> Featured</div>
     <div class="hero-copy">
       <div class="eyebrow">${i === 0 ? "Featured now" : "Coming up"}</div>
       <h2>${esc(m.title)}</h2>
-      <div class="hero-meta"><span>${esc(m.releaseYear || "")}</span><span>${esc(genreName(m.genreId))}</span>${m.durationMinutes ? `<span>${esc(m.durationMinutes)} min</span>` : ""}</div>
+      <div class="hero-meta"><span class="rating">★ ${esc(scoreOf(m) || "NEW")}</span><span>${esc(m.releaseYear || "")}</span><span>${esc(genreName(m.genreId))}</span>${m.durationMinutes ? `<span>${esc(m.durationMinutes)} min</span>` : ""}</div>
       <p>${esc(m.description || "")}</p>
-      <div class="hero-actions">${source ? `<a class="btn gold" href="/watch/${encodeURIComponent(m.slug)}">▶ Watch</a>` : ""}${m.trailerUrl ? `<a class="btn ghost" href="/trailer/${encodeURIComponent(m.slug)}">▶ Trailer</a>` : ""}<a class="btn ghost" href="/movie/${encodeURIComponent(m.slug)}">Details</a></div>
+      <div class="hero-actions">
+        ${source ? `<a class="btn gold" href="/watch/${encodeURIComponent(m.slug)}">▶ Watch now</a>` : `<a class="btn gold" href="/movie/${encodeURIComponent(m.slug)}">View details</a>`}
+        ${m.trailerUrl ? `<a class="btn glass" href="/trailer/${encodeURIComponent(m.slug)}">▶ Trailer</a>` : ""}
+        <button class="btn glass" type="button" data-act="collect" data-kind="favorite" data-type="movie" data-id="${esc(m.id)}">${isSaved("favorite", "movie", m.id) ? "♥ Saved" : "♡ Add to favourites"}</button>
+      </div>
     </div>
   </article>`;
 };
@@ -503,22 +644,29 @@ const scoreOf = (item) => {
 };
 const byViews = (a, b) => (Number(b.views || 0) - Number(a.views || 0)) || String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
 const byNewest = (a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")) || Number(b.releaseYear || 0) - Number(a.releaseYear || 0);
+const byRelease = (a, b) => Number(b.releaseYear || 0) - Number(a.releaseYear || 0) || String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
+const byRating = (a, b) => Number(b.rating || 0) - Number(a.rating || 0) || byViews(a, b);
 
 const mbCard = (m, rank = 0, type = "movie") => {
   const href = type === "series" ? `/series/${encodeURIComponent(m.slug)}` : `/movie/${encodeURIComponent(m.slug)}`;
+  const watchHref = type === "series" ? href : `/watch/${encodeURIComponent(m.slug)}`;
   const score = scoreOf(m);
   const genre = genreName(m.genreId);
   const subtitle = [m.releaseYear, genre && genre !== "Movie" ? genre : ""].filter(Boolean).map((s) => esc(s)).join(" · ");
-  return `<a class="mb-card" href="${href}">
-    <div class="mb-poster">
-      <img src="${img(m.backdropUrl || m.posterUrl)}" alt="${esc(m.title)}" loading="lazy">
-      ${rank ? `<span class="mb-rank">${rank}</span>` : ""}
-      ${score ? `<span class="mb-score">★ ${score}</span>` : ""}
-      <span class="mb-play">▶</span>
-    </div>
-    <h3>${esc(m.title)}</h3>
-    <p>${subtitle || "Watch now"}</p>
-  </a>`;
+  return `<article class="mb-card">
+    <a class="mb-card-link" href="${href}" aria-label="${esc(m.title)}">
+      <div class="mb-poster">
+        <img src="${img(m.backdropUrl || m.posterUrl)}" alt="${esc(m.title)}" loading="lazy" decoding="async">
+        ${rank ? `<span class="mb-rank">${rank}</span>` : ""}
+        ${score ? `<span class="mb-score">★ ${score}</span>` : ""}
+        <span class="mb-play">▶</span>
+      </div>
+      <h3>${esc(m.title)}</h3>
+      <p>${subtitle || "Watch now"}</p>
+    </a>
+    <div class="card-actions"><a class="round-btn" href="${watchHref}" aria-label="Watch ${esc(m.title)}" title="Watch now">▶</a>
+      <button class="round-btn ${isSaved("favorite", type, m.id) ? "saved" : ""}" type="button" data-act="collect" data-kind="favorite" data-type="${type}" data-id="${esc(m.id)}" aria-label="Add ${esc(m.title)} to favourites" title="Favourite">♡</button></div>
+  </article>`;
 };
 
 const mbRail = ({ title, items, more, id, card, note = "", flame = false }) => {
@@ -557,10 +705,11 @@ const mbHomeTabs = () => {
   const genres = names.map((name) => S.public.genres.find((g) => g.name === name)).filter(Boolean);
   return `<nav class="mb-tabs" aria-label="Homepage shortcuts">
     <a class="active" href="/">Home</a>
-    <a href="/series">TV Show</a>
-    <a href="/movies">Movie</a>
+    <a href="/tv-shows">TV Shows</a>
+    <a href="/series">Series</a>
     ${genres.map((g) => `<a href="/genre/${encodeURIComponent(g.id)}">${esc(g.name)}</a>`).join("")}
-    <a href="/categories">Categories</a>
+    <a href="/animations">Animations</a>
+    <a href="/categories">Explore</a>
   </nav>`;
 };
 
@@ -568,16 +717,19 @@ function publicHome() {
   const d = S.public;
   const slides = featuredMovies().slice(0, 8);
   const popular = [...d.movies].sort(byViews);
-  const latest = [...d.movies].sort(byNewest);
-  const genreIds = new Set(d.genres.filter((g) => ["Action", "Adventure", "Sci-Fi", "Thriller"].includes(g.name)).map((g) => g.id));
-  const hollywood = d.movies.filter((m) => genreIds.has(m.genreId)).sort(byViews);
-  const africanIds = new Set(d.categories.filter((c) => /rwanda|africa/i.test(c.name)).map((c) => c.id));
-  const madeInAfrica = d.movies.filter((m) => africanIds.has(m.categoryId) || /kinyarwanda/i.test(m.language || "")).sort(byViews);
+  const latestAdded = [...d.movies].sort(byNewest);
+  const latestReleases = [...d.movies].sort(byRelease);
+  const topRated = [...d.movies].sort(byRating);
+  const historyGenres = new Set((S.library?.history || []).map((h) => d.movies.find((m) => m.id === h.movieId)?.genreId).filter(Boolean));
+  const favoriteGenres = new Set((S.library?.favorites || []).map((f) => d.movies.find((m) => m.id === f.movieId)?.genreId).filter(Boolean));
+  const tasteGenres = new Set([...historyGenres, ...favoriteGenres]);
+  const recommended = [...d.movies].sort((a, b) =>
+    (tasteGenres.has(b.genreId) ? 1 : 0) - (tasteGenres.has(a.genreId) ? 1 : 0) || byRating(a, b));
   const genreRails = d.genres.map((g) => ({ name: g.name, items: d.movies.filter((m) => m.genreId === g.id), more: `/genre/${encodeURIComponent(g.id)}`, id: `genre-${g.id}` }))
-    .filter((g) => g.items.length >= 2).slice(0, 8);
+    .filter((g) => g.items.length >= 2).slice(0, 6);
 
-  const hero = slides.length ? `<section class="cinematic-hero mb-hero" aria-label="Live and upcoming">
-    <div class="mb-hero-label">LIVE AND UPCOMING</div>
+  const hero = slides.length ? `<section class="cinematic-hero mb-hero" aria-label="Featured on WATCH NEW">
+    <div class="mb-hero-label"><span>✦</span> Curated for you</div>
     <div class="hero-stage">${slides.map(heroSlide).join("")}</div>
     <button type="button" class="hero-arrow prev" data-slide-prev aria-label="Previous featured movie">‹</button>
     <button type="button" class="hero-arrow next" data-slide-next aria-label="Next featured movie">›</button>
@@ -591,7 +743,7 @@ function publicHome() {
 
   const continueSection = S.user ? `<section class="mb-section" id="mb-continue">
     <div class="mb-section-head"><div class="mb-section-title"><h2>Continue watching</h2><span>Pick up where you left off</span></div>
-      <div class="mb-section-actions"><a href="/library">My library</a></div></div>
+      <div class="mb-section-actions"><a href="/history">View history</a></div></div>
     <div class="mb-track" id="mb-continue-track"></div>
   </section>` : "";
 
@@ -599,13 +751,14 @@ function publicHome() {
   <div class="home-sections mb-home">
     ${mbPlaylists()}
     ${mbRail({ title: "Trending Now", items: popular.slice(0, 20), more: "/movies", id: "trending", flame: true, note: "Most watched on WATCH NEW" })}
-    ${mbRail({ title: "Top 10", items: popular.slice(0, 10), more: "/movies", id: "top10", note: "Ranked by real views" })}
-    ${mbRail({ title: "Hollywood Movie", items: hollywood, more: "/movies", id: "hollywood" })}
-    ${mbRail({ title: "Western TV", items: d.series, more: "/series", id: "western-tv", card: (s) => mbCard(s, 0, "series") })}
+    ${mbRail({ title: "Most Popular", items: [...popular].sort(byRating).slice(0, 20), more: "/movies", id: "popular", note: "Loved by WATCH NEW viewers" })}
+    ${mbRail({ title: "Latest Releases", items: latestReleases, more: "/movies", id: "releases", note: "The newest stories by year" })}
+    ${mbRail({ title: "Recommended Movies", items: recommended.slice(0, 20), more: "/movies", id: "recommended", note: "Chosen from what you enjoy" })}
     ${continueSection}
+    ${mbRail({ title: "Recently Added", items: latestAdded, more: "/movies", id: "latest" })}
+    ${mbRail({ title: "Top Rated", items: topRated, more: "/movies", id: "rated", note: "Highest rated in the library" })}
+    ${mbRail({ title: "Featured Series", items: d.series.filter((s) => s.featured), more: "/series", id: "featured-series", card: (s) => mbCard(s, 0, "series"), note: "Series selected by the WATCH NEW team" })}
     ${genreRails.map((g) => mbRail({ title: `${g.name} movies`, items: g.items, more: g.more, id: g.id })).join("")}
-    ${mbRail({ title: "Made in Africa", items: madeInAfrica, more: "/categories", id: "africa", note: "Rwandan stories and local favourites" })}
-    ${mbRail({ title: "Recently added", items: latest, more: "/movies", id: "latest" })}
   </div>`;
 
   mount(siteHeader() + `<main class="home-main">${content}</main>` + footer(), () => {
@@ -616,21 +769,20 @@ function publicHome() {
       if (track) track.scrollBy({ left: Number(button.dataset.mbDir) * Math.max(280, track.clientWidth * 0.85), behavior: "smooth" });
     }));
     if (S.user) {
-      api("/api/me").then((r) => {
-        const track = document.getElementById("mb-continue-track");
-        if (!track) return;
-        const items = (r.history || []).slice(0, 12).map((h) => {
+      const track = document.getElementById("mb-continue-track");
+      if (track) {
+        const items = (S.library?.history || []).slice(0, 12).map((h) => {
           const m = d.movies.find((x) => x.id === h.movieId);
           if (!m) return null;
           const total = Number(m.durationMinutes || 0) * 60;
           const pct = total > 0 ? Math.min(100, Math.max(0, Math.round((Number(h.progressSeconds || 0) / total) * 100))) : 0;
           return `<a class="mb-card" href="/watch/${encodeURIComponent(m.slug)}">
-            <div class="mb-poster"><img src="${img(m.backdropUrl || m.posterUrl)}" alt="${esc(m.title)}" loading="lazy"><span class="mb-score">${pct ? `${pct}%` : "Resume"}</span><span class="mb-play">▶</span></div>
+            <div class="mb-poster"><img src="${img(m.backdropUrl || m.posterUrl)}" alt="${esc(m.title)}" loading="lazy" decoding="async"><span class="mb-score">${pct ? `${pct}%` : "Resume"}</span><span class="mb-play">▶</span></div>
             <h3>${esc(m.title)}</h3><p>${pct ? `${pct}% watched` : "Continue watching"}</p>
           </a>`;
         }).filter(Boolean);
         track.innerHTML = items.length ? items.join("") : `<div class="mb-empty-hint">Start watching a movie and it will appear here.</div>`;
-      }).catch(() => {});
+      }
     }
   });
 }
@@ -816,11 +968,12 @@ function publicFiltered(kind, id) {
   mount(siteHeader("categories") + `<main class="container">${content}</main>` + footer());
 }
 
-async function publicLibrary() {
-  if (!S.user) return mount(siteHeader() + `<main class="container"><div class="empty">Please <a href="/login" style="color:var(--brand-2)">sign in</a> to see your library.</div></main>` + footer());
+async function publicLibrary(mode = "all") {
+  const active = mode === "favorites" ? "favorites" : mode === "history" ? "history" : "library";
+  if (!S.user) return mount(siteHeader(active) + `<main class="container"><div class="empty">Please <a href="/login" style="color:var(--brand-2)">sign in</a> to see your library.</div></main>` + footer());
   let me;
-  try { me = await api("/api/me"); S.user = me.user; }
-  catch (err) { return mount(siteHeader() + `<main class="container"><div class="empty">${esc(err.message)}</div></main>` + footer()); }
+  try { me = await api("/api/me"); S.user = me.user; S.library = me; }
+  catch (err) { return mount(siteHeader(active) + `<main class="container"><div class="empty">${esc(err.message)}</div></main>` + footer()); }
   const d = S.public;
   const findMovie = (id) => d.movies.find((m) => m.id === id);
   const findSeries = (id) => d.series.find((s) => s.id === id);
@@ -836,16 +989,24 @@ async function publicLibrary() {
     const href = m ? `/watch/${encodeURIComponent(m.slug)}` : (episode ? `/watch/episode/${encodeURIComponent(episode.id)}` : (h.movieId ? "/movies" : "/library"));
     return `<a class="row" data-history-type="${type}" href="${href}"><span><b>${esc(label)}</b><span class="meta">${type === "movie" ? "Movie" : "Episode"} · ${esc((h.watchedAt || "").slice(0, 16).replace("T", " "))}</span></span><span class="meta">${fmt(Math.round((h.progressSeconds || 0) / 60))} min →</span></a>`;
   });
-  const content = `<div class="section-head"><h1>My library</h1><a href="/profile">Manage profile →</a></div>
-    <p class="meta">Hi ${esc(S.user.name.split(" ")[0])} — everything you saved and watched.</p>
-    <div class="section-head"><h2>Favourites</h2></div>
+  const sections = {
+    all: `<div class="section-head"><h2>Favourites</h2></div>
     <div class="grid">${favourites.join("") || `<div class="empty">No favourites yet. Add one from a movie page.</div>`}</div>
     <div class="section-head"><h2>Watchlist</h2></div>
     <div class="grid">${watchlist.join("") || `<div class="empty">Your watchlist is empty.</div>`}</div>
     <div class="section-head"><h2>Continue watching</h2>
       <select id="historyFilter" aria-label="Filter watch history"><option value="all">All (${history.length})</option><option value="movie">Movies (${history.filter((r) => r.includes('data-history-type="movie"')).length})</option><option value="episode">Episodes (${history.filter((r) => r.includes('data-history-type="episode"')).length})</option></select></div>
-    <div class="list" id="historyList">${history.join("") || `<div class="empty">Nothing watched yet.</div>`}</div>`;
-  mount(siteHeader("library") + `<main class="container">${content}</main>` + footer(), () => {
+    <div class="list" id="historyList">${history.join("") || `<div class="empty">Nothing watched yet.</div>`}</div>`,
+    favorites: `<div class="section-head"><h2>Saved favourites</h2></div>
+    <div class="grid">${favourites.join("") || `<div class="empty">No favourites yet. Add one from a movie page.</div>`}</div>`,
+    history: `<div class="section-head"><h2>Continue watching</h2>
+      <select id="historyFilter" aria-label="Filter watch history"><option value="all">All (${history.length})</option><option value="movie">Movies (${history.filter((r) => r.includes('data-history-type="movie"')).length})</option><option value="episode">Episodes (${history.filter((r) => r.includes('data-history-type="episode"')).length})</option></select></div>
+    <div class="list" id="historyList">${history.join("") || `<div class="empty">Nothing watched yet.</div>`}</div>`,
+  };
+  const pageTitle = mode === "favorites" ? "Favourites" : mode === "history" ? "Watch history" : "My library";
+  const content = `<div class="section-head"><h1>${pageTitle}</h1><a href="/profile">Manage profile →</a></div>
+    <p class="meta">Hi ${esc(S.user.name.split(" ")[0])} — everything you saved and watched.</p>${sections[mode] || sections.all}`;
+  mount(siteHeader(active) + `<main class="container">${content}</main>` + footer(), () => {
     const select = document.getElementById("historyFilter");
     select?.addEventListener("change", () => {
       document.querySelectorAll("#historyList .row").forEach((row) => {
@@ -867,7 +1028,7 @@ function publicWatch(slug) {
   const genre = d.genres.find((g) => g.id === m.genreId);
   const partTabs = parts.length ? `<div class="part-tabs">${parts.map((p, i) => `<a class="btn ${i === (index >= 0 ? index : 0) ? "gold" : "ghost"} small" href="/watch/${encodeURIComponent(m.slug)}?part=${i}">${esc(p.label || `Part ${i + 1}`)}</a>`).join("")}</div>` : "";
   const content = `<div class="section-head"><h1>${esc(m.title)}${activePart ? ` — ${esc(activePart.label || `Part ${index + 1}`)}` : ""}</h1><a href="/movie/${encodeURIComponent(m.slug)}">← Back to details</a></div>
-    ${partTabs}<div class="player-wrap">${playerBox(source, m.backdropUrl || m.posterUrl)}</div>
+    ${partTabs}<div class="player-wrap">${playerBox(source, m.backdropUrl || m.posterUrl, m.subtitleUrl)}</div>
     <div class="panel" style="margin-top:18px;padding:18px">
       <div class="tags">${[m.releaseYear, m.language, m.durationMinutes ? `${m.durationMinutes} min` : "", m.translatorName ? `Translator: ${m.translatorName}` : "", genre?.name].filter(Boolean).map((t) => `<span class="tag">${esc(t)}</span>`).join("")}</div>
       <p>${esc(m.description)}</p>
@@ -885,7 +1046,7 @@ function publicTrailer(slug) {
   if (!m) return mount(siteHeader() + `<main class="container"><div class="empty">Movie not found.</div></main>` + footer());
   const source = resolveVideo(m.trailerUrl);
   const content = `<div class="section-head"><h1>${esc(m.title)} — Trailer</h1><a href="/movie/${encodeURIComponent(m.slug)}">← Back to details</a></div>
-    <div class="player-wrap">${playerBox(source, m.backdropUrl || m.posterUrl)}</div>
+    <div class="player-wrap">${playerBox(source, m.backdropUrl || m.posterUrl, m.subtitleUrl)}</div>
     <div class="panel" style="margin-top:18px;padding:18px">
       <p>${esc(m.description)}</p>
       <div class="actions">${videoSource(m) ? `<a class="btn gold" href="/watch/${encodeURIComponent(m.slug)}">▶ Watch movie</a>` : ""}<a class="btn secondary" href="/movie/${encodeURIComponent(m.slug)}">Movie details</a></div>
@@ -903,7 +1064,7 @@ function publicWatchEpisode(id) {
   const source = videoSource(episode);
   const content = `<div class="section-head"><h1>${esc(series?.title || "Series")} — S${season?.number || "?"} E${episode.number}</h1>
       <a href="/series/${encodeURIComponent(series?.slug || "")}/${season?.number || ""}">← Back to season</a></div>
-    <div class="player-wrap">${playerBox(source, episode.backdropUrl || season?.backdropUrl || series?.posterUrl)}</div>
+    <div class="player-wrap">${playerBox(source, episode.backdropUrl || season?.backdropUrl || series?.posterUrl, episode.subtitleUrl)}</div>
     <div class="panel" style="margin-top:18px;padding:18px"><h2>${esc(episode.title)}</h2><p>${esc(episode.description)}</p></div>
     <div class="section-head"><h2>Episodes in this season</h2></div>
     <div class="list">${episodes.map((e) => `<a class="row ${e.id === episode.id ? "current" : ""}" href="/watch/episode/${esc(e.id)}"><span><b>${e.number}. ${esc(e.title)}</b></span><span class="meta">${videoSource(e) ? "▶ Watch →" : "No link"}</span></a>`).join("")}</div>`;
@@ -977,15 +1138,37 @@ function publicRegister() {
   });
 }
 
+function publicTvShows() {
+  const d = S.public;
+  const content = `<section class="page-hero series-hero"><div class="page-hero-shade"></div><div class="page-hero-copy"><div class="eyebrow">TV shows</div><h1>Series <span>${d.series.length}</span></h1>
+    <p>Season-by-season episodes from the WATCH NEW library.</p></div></section>
+  <div class="grid">${d.series.map(seriesCard).join("") || `<div class="empty">No series available.</div>`}</div>`;
+  mount(siteHeader("tv") + `<main class="container">${content}</main>` + footer());
+}
+
+function publicAnimations() {
+  const d = S.public;
+  const genreIds = new Set(d.genres.filter((g) => /anim|anime|cartoon/i.test(g.name)).map((g) => g.id));
+  const categoryIds = new Set(d.categories.filter((c) => /anim|anime|cartoon/i.test(c.name)).map((c) => c.id));
+  const list = d.movies.filter((m) => genreIds.has(m.genreId) || categoryIds.has(m.categoryId) || /anim|anime|cartoon/i.test(`${m.title} ${m.description || ""}`));
+  const content = `<section class="page-hero"><div class="eyebrow">Animation</div><h1>Animations <span>${list.length}</span></h1><p>Animated stories and family favourites.</p></section>
+    <div class="grid">${list.map(movieCard).join("") || `<div class="empty">No animation titles yet. Add an animation genre in the admin panel to populate this section.</div>`}</div>`;
+  mount(siteHeader("animations") + `<main class="container">${content}</main>` + footer());
+}
+
 function renderPublic(parts) {
   const [head, slug, extra] = parts;
   if (!head) return publicHome();
   if (head === "movies") return publicMovies();
   if (head === "movie") return publicMovie(slug);
   if (head === "series") return slug ? publicSeries(slug, extra) : publicSeriesIndex();
-  if (head === "categories") return publicCategories();
+  if (head === "tv-shows") return publicTvShows();
+  if (head === "animations") return publicAnimations();
+  if (head === "categories" || head === "explore") return publicCategories();
   if (head === "genre" || head === "category") return publicFiltered(head, slug);
   if (head === "library") return publicLibrary();
+  if (head === "favorites") return publicLibrary("favorites");
+  if (head === "history") return publicLibrary("history");
   if (head === "search") return publicSearch();
   if (head === "watch") return slug === "episode" ? publicWatchEpisode(extra) : publicWatch(slug);
   if (head === "trailer") return publicTrailer(slug);
@@ -1501,8 +1684,22 @@ function openMediaPicker(target) {
 /* ------------------------------ Events ------------------------------ */
 document.addEventListener("click", async (e) => {
   const el = e.target.closest("[data-act]");
-  if (!el) return;
+  if (!el) {
+    document.querySelectorAll(".notification-wrap.open").forEach((node) => node.classList.remove("open"));
+    return;
+  }
   const act = el.dataset.act;
+  if (act === "sidebar-toggle") {
+    document.body.classList.toggle("sidebar-open");
+    return;
+  }
+  if (act === "notifications") {
+    const wrap = el.closest(".notification-wrap");
+    const wasOpen = wrap?.classList.contains("open");
+    document.querySelectorAll(".notification-wrap.open").forEach((node) => node.classList.remove("open"));
+    if (!wasOpen) wrap?.classList.add("open");
+    return;
+  }
   if (act === "theme") {
     storeThemeChoice(isLightMode() ? "dark" : "light");
     applyTheme();
@@ -1534,9 +1731,19 @@ document.addEventListener("click", async (e) => {
       if (el.dataset.type === "series") body.seriesId = el.dataset.id;
       else body.movieId = el.dataset.id;
       const r = await api("/api/collection", { method: "POST", body });
-      el.textContent = r.saved
-        ? (el.dataset.kind === "favorite" ? "♥ Saved" : "✓ In watchlist")
-        : (el.dataset.kind === "favorite" ? "♡ Favourite" : "＋ Watchlist");
+      try { S.library = await api("/api/me"); } catch { /* keep the visible state */ }
+      const saved = isSaved(el.dataset.kind, el.dataset.type, el.dataset.id);
+      const label = el.dataset.kind === "favorite"
+        ? (saved ? "♥ Saved" : "♡ Favourite")
+        : (saved ? "✓ In watchlist" : "＋ Watchlist");
+      document.querySelectorAll(`[data-act="collect"][data-kind="${el.dataset.kind}"][data-type="${el.dataset.type}"][data-id="${el.dataset.id}"]`).forEach((button) => {
+        if (button.classList.contains("round-btn")) {
+          button.classList.toggle("saved", saved);
+          button.textContent = saved ? "♥" : "♡";
+        } else {
+          button.textContent = label;
+        }
+      });
       toast(r.saved ? "Saved to your library." : "Removed from your library.");
     } catch (err) { toast(err.message, true); }
   } else if (act === "cleanup-scan") {
@@ -1569,6 +1776,7 @@ document.addEventListener("click", async (e) => {
 });
 
 async function render() {
+  showLoader();
   applyTheme();
   const parts = route();
   applySeo(parts);
@@ -1585,10 +1793,15 @@ window.matchMedia?.("(prefers-color-scheme: light)").addEventListener?.("change"
 });
 
 async function boot() {
+  showLoader();
   try {
     S.user = (await api("/api/session")).user;
+    if (S.user) {
+      try { S.library = await api("/api/me"); } catch { /* public browsing still works */ }
+    }
     S.public = await api("/api/public");
   } catch (err) {
+    hideLoader();
     $app.innerHTML = `<main class="container"><div class="empty">Could not load data: ${esc(err.message)}</div></main>`;
     return;
   }
